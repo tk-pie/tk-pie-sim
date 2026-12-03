@@ -43,8 +43,7 @@ Validated end-to-end:
 
 - A **tk-pie checkout** (for building the firmware image, see below).
 - `esp-emu`, `espflash`, the `riscv32imac-unknown-none-elf` Rust target, and the
-  eframe GUI libs. The devcontainer installs all of these
-  (`.devcontainer/setup.sh`).
+  eframe GUI libs.
 
 ## Build the firmware image
 
@@ -67,12 +66,19 @@ That `merged.bin` is what you hand the bench.
 ## Run
 
 ```sh
-# (host, once) allow the container/app to open local GUI windows:
-xhost +local:
-
 # launch the bench (it spawns esp-emu + cosim) with the merged image:
 cargo run --manifest-path bench/Cargo.toml -- --firmware /path/to/merged.bin
 ```
+
+> **Running as a different user (e.g. in a container)?** The GUI then runs under
+> a different user than the one owning your X display, so grant it access once on
+> the host:
+>
+> ```sh
+> xhost +local:
+> ```
+>
+> A native host run (as yourself) already owns the display and needs no `xhost`.
 
 `--firmware` is required. All other settings have defaults (and env fallbacks);
 see `cargo run --manifest-path bench/Cargo.toml -- --help`:
@@ -132,7 +138,6 @@ cargo test --manifest-path bench/Cargo.toml -- --test-threads=1
 | `bench/tests/smoke.rs` | headless press-after-boot round-trip (cosim → firmware → serial) |
 | `bench/tests/idle_latency.rs` | headless: press onto an *idle* emulator, assert the event is near-immediate |
 | `bench/tests/tap.rs` | headless: fast back-to-back press+release (a tap), assert it isn't lost |
-| `.devcontainer/` | Rust + esp-emu + GUI libs + X11/Wayland forwarding |
 
 ## Notes / known gaps
 
