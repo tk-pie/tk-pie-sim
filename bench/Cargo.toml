@@ -2,7 +2,11 @@
 name = "tk-pie-bench"
 version = "0.1.0"
 edition = "2021"
-description = "egui front-end for the tk-pie SIL: virtual keys + niceview VirtualDisplay, driving the real firmware in esp-emu over a cosim relay."
+description = "egui front-end for the tk-pie SIL: virtual keys + niceview VirtualDisplay, driving the real firmware in esp-emu directly over cosim."
+
+[lib]
+name = "tk_pie_bench"
+path = "src/lib.rs"
 
 [[bin]]
 name = "tk-pie-bench"

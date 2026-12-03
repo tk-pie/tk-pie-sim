@@ -1,24 +1,24 @@
-//! Event-log panel: the live firmware console forwarded by the relay.
-//! Lines that look like key events are highlighted.
+//! Event-log panel: the live firmware console, streamed straight from esp-emu's
+//! stdout by the cosim session. Lines that look like key events are highlighted.
 
 use eframe::egui::{self, Color32, Ui};
 
-use crate::cosim_client::RelayClient;
+use tk_pie_bench::cosim::EmuSession;
 
-pub fn show(ui: &mut Ui, client: Option<&RelayClient>) {
+pub fn show(ui: &mut Ui, session: Option<&EmuSession>) {
     ui.horizontal(|ui| {
         ui.heading("firmware console");
         ui.add_space(8.0);
         ui.weak("esp-println over USB-Serial/JTAG");
     });
 
-    let Some(client) = client else {
-        ui.weak("no relay connected");
+    let Some(session) = session else {
+        ui.weak("emulator not running");
         return;
     };
 
     let lines: Vec<String> = {
-        let s = client.shared.lock().unwrap();
+        let s = session.shared.lock().unwrap();
         s.log.iter().cloned().collect()
     };
 

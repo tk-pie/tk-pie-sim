@@ -1,4 +1,2 @@
 /bench/target
 /firmware/*.bin
-**/__pycache__/
-*.pyc

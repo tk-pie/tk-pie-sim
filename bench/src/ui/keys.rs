@@ -1,34 +1,34 @@
 //! Virtual-keys panel: a clickable grid of the firmware's switches. Pressing
-//! (and holding) a key drives the mapped GPIO on the real firmware via the
-//! relay, so press-and-hold exercises mod-tap timing against real keypress
-//! logic.
+//! (and holding) a key drives the mapped GPIO on the real firmware over cosim,
+//! so press-and-hold exercises mod-tap timing against real keypress logic.
 
 use eframe::egui::{self, Ui};
 
-use crate::cosim_client::{RelayClient, Switch};
+use tk_pie_bench::board::Switch;
+use tk_pie_bench::cosim::EmuSession;
 
 const KEY_SIZE: f32 = 64.0;
 
-pub fn show(ui: &mut Ui, client: Option<&RelayClient>, held: &mut Vec<bool>) {
+pub fn show(ui: &mut Ui, session: Option<&EmuSession>, held: &mut Vec<bool>) {
     ui.horizontal(|ui| {
         ui.heading("keys");
         ui.add_space(8.0);
         ui.weak("click-hold to press; release to let go");
     });
 
-    let Some(client) = client else {
-        ui.weak("waiting for relay… (run scripts/run.sh)");
+    let Some(session) = session else {
+        ui.weak("emulator not running");
         return;
     };
 
-    // Snapshot switch metadata from the relay's `hello`.
+    // Snapshot switch metadata (known up front from board.json).
     let switches: Vec<Switch> = {
-        let s = client.shared.lock().unwrap();
+        let s = session.shared.lock().unwrap();
         s.switches.clone()
     };
 
     if switches.is_empty() {
-        ui.weak("waiting for board map from relay…");
+        ui.weak("no switches in board map");
         return;
     }
 
@@ -75,19 +75,19 @@ pub fn show(ui: &mut Ui, client: Option<&RelayClient>, held: &mut Vec<bool>) {
                 // Edge-detect hold state -> press / release on the real pin.
                 let down = resp.is_pointer_button_down_on();
                 if down && !held[i] {
-                    client.press(sw.gpio);
+                    session.press(sw.gpio);
                     held[i] = true;
                 } else if !down && held[i] {
-                    client.release(sw.gpio);
+                    session.release(sw.gpio);
                     held[i] = false;
                 } else if resp.clicked() && !held[i] {
                     // A tap too quick to be sampled as held on any frame (press
                     // and release both fell between two repaints) still reports
                     // clicked(); synthesize a full press+release so it reaches
-                    // the firmware. The relay spaces the two edges in emulated
+                    // the firmware. The session spaces the two edges in emulated
                     // time, so this registers as a real keypress.
-                    client.press(sw.gpio);
-                    client.release(sw.gpio);
+                    session.press(sw.gpio);
+                    session.release(sw.gpio);
                 }
             }
             ui.end_row();
