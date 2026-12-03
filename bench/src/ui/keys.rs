@@ -80,6 +80,14 @@ pub fn show(ui: &mut Ui, client: Option<&RelayClient>, held: &mut Vec<bool>) {
                 } else if !down && held[i] {
                     client.release(sw.gpio);
                     held[i] = false;
+                } else if resp.clicked() && !held[i] {
+                    // A tap too quick to be sampled as held on any frame (press
+                    // and release both fell between two repaints) still reports
+                    // clicked(); synthesize a full press+release so it reaches
+                    // the firmware. The relay spaces the two edges in emulated
+                    // time, so this registers as a real keypress.
+                    client.press(sw.gpio);
+                    client.release(sw.gpio);
                 }
             }
             ui.end_row();

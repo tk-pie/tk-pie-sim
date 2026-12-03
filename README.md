@@ -89,6 +89,9 @@ python3 cosim/cosim-tcp.py 5590 press --pin 9
 | `bench/` | egui app: keys panel, console log, reused niceview `VirtualDisplay` |
 | `bench/vendor/niceview-lib/` | vendored niceview render lib (fonts, icons, framebuffer) |
 | `scripts/run.sh` | build image (if needed) → relay → bench |
+| `tests/smoke_test.py` | headless press-after-boot round-trip (relay → firmware → serial) |
+| `tests/idle_latency_test.py` | headless: press onto an *idle* emulator, assert the event is near-immediate |
+| `tests/tap_test.py` | headless: fast back-to-back press+release (a tap), assert it isn't lost |
 | `.devcontainer/` | Rust + Python + esp-emu + GUI libs + X11/Wayland forwarding |
 
 ## Notes / known gaps
@@ -97,6 +100,23 @@ python3 cosim/cosim-tcp.py 5590 press --pin 9
   The PCA9555 I²C expander and BLE-HID are follow-ons to develop *in* the sim.
 - **esp-emu console:** app logs are on USB-Serial/JTAG — always run with
   `--console usb-jtag`, or you only see the bootloader (UART0).
+- **Clock pacing (keypress latency):** the relay holds the emulator's clock
+  (`time_claim`) and grants emulated time in small wall-paced slices
+  (`--grant-ms`, default 10). Without this, esp-emu free-runs the emulated clock
+  ~6–8 s *ahead* of wall-clock in bursts, so an injected keypress only surfaced
+  seconds later (10 s+, sometimes "never"). Holding the clock keeps the emulated
+  frontier within ~one slice of wall-clock, so presses register in tens of ms.
+  As the clock holder the relay *must* keep granting — if it stalls, the
+  emulator freezes.
+- **Edge timestamp resolution (fast taps):** esp-emu only emits SIM/CLOCK
+  heartbeats every ~50 ms of emulated time, so the latest heartbeat time
+  (`session.now`) is coarse. The relay stamps each GPIO edge at a
+  *wall-extrapolated, strictly-increasing* emulated time (and spaces consecutive
+  edges by ≥2 ms) so a quick press+release is a real non-zero-width pulse the
+  firmware's falling-edge interrupt can see; stamping both at `session.now` would
+  collapse a tap to zero width and lose it. The egui bench also synthesizes a
+  press+release on `clicked()`, for taps too quick to be sampled as held on any
+  frame.
 - **Screen CS routing (phase 2):** the niceview toggles CS as a plain active-high
   GPIO, not the SPI peripheral's hardware CS. Whether `esp-emu`'s `spi_claim(cs)`
   delivers those transfers to an observer device is **unverified** and must be
