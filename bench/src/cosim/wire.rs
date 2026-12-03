@@ -193,6 +193,41 @@ pub fn time_grant(advance_ns: u64) -> Vec<u8> {
     ld(40, &field(1, advance_ns))
 }
 
+/// A `Claim` with a `SpiClaim` (`Claim.spi` = field 3): "I am the SPI device on
+/// this chip select." The niceview CS is a plain active-high GPIO (not the
+/// controller's hardware CS), so `cs_active_high` = true (field 7); the emulator
+/// then takes the bus from `clk_pin`/`mosi_pin` and routes each transfer to us
+/// while the CS pad is at its selecting (high) level. `clk_pin`/`mosi_pin` are
+/// corroboration only (the display is write-only: no MISO).
+///
+/// `SpiClaim` fields: `cs_pin` = 1, `clk_pin` = 2, `mosi_pin` = 3,
+/// `cs_active_high` = 7.
+pub fn spi_claim(cs_pin: u32, clk_pin: u32, mosi_pin: u32) -> Vec<u8> {
+    let mut s = field(1, cs_pin as u64); // SpiClaim.cs_pin = 1
+    s.extend_from_slice(&field(2, clk_pin as u64)); // SpiClaim.clk_pin = 2
+    s.extend_from_slice(&field(3, mosi_pin as u64)); // SpiClaim.mosi_pin = 3
+    s.extend_from_slice(&field(7, 1)); // SpiClaim.cs_active_high = 7 (true)
+    ld(3, &s) // Claim.spi = 3
+}
+
+/// An `EmulatorMessage.bus_reply` (field 8) answering a `BusRequest` for an SPI
+/// transfer: `BusReply.correlation_id` = 1 (echoed from the request), `.ack` = 2
+/// (true), `.data` = 3 (the `rx_len` bytes read back, 0xFF-padded; omitted when
+/// empty), `.op` = 4 = `BUS_OP_SPI` (2).
+///
+/// Only sent for a transfer that reads (`rx_len > 0`): a write-only transfer
+/// (`rx_len == 0`) has already completed when the request is sent and the guest
+/// is not waiting on it, so the emulator refuses any reply to one.
+pub fn bus_reply(correlation_id: u64, data: &[u8]) -> Vec<u8> {
+    let mut r = field(1, correlation_id); // BusReply.correlation_id = 1
+    r.extend_from_slice(&field(2, 1)); // BusReply.ack = 2 (true)
+    if !data.is_empty() {
+        r.extend_from_slice(&ld(3, data)); // BusReply.data = 3
+    }
+    r.extend_from_slice(&field(4, 2)); // BusReply.op = 4 = BUS_OP_SPI
+    ld(8, &r) // EmulatorMessage.bus_reply = 8
+}
+
 // ---------------------------------------------------------------- decoders
 
 /// `EmulatorMessage.sim_time_ns` (field 1) of an already-decoded frame.
@@ -208,6 +243,31 @@ pub fn gpio_level(msg: &BTreeMap<u32, Val>) -> Option<(u32, bool)> {
         g.get(&1).map(|v| v.as_varint()).unwrap_or(0) as u32,
         g.get(&2).map(|v| v.as_varint()).unwrap_or(0) != 0,
     ))
+}
+
+/// An SPI transfer the guest clocked out, decoded from a `BusRequest`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpiTransfer {
+    /// Echo this in the [`bus_reply`].
+    pub correlation_id: u64,
+    /// The data phase the master clocked out (`SpiTransfer.tx`).
+    pub tx: Vec<u8>,
+    /// Bytes the master reads back (`SpiTransfer.rx_len`); 0 = a write.
+    pub rx_len: u32,
+}
+
+/// The SPI transfer of a frame's `BusRequest`, else `None`. The request is
+/// `EmulatorMessage.bus_request` (field 7); inside, `BusRequest.correlation_id`
+/// = 1 and `BusRequest.op.spi` = 3 (a `SpiTransfer`, with `tx` = 3 and
+/// `rx_len` = 4). An I2C request (no `spi` sub-field) yields `None`.
+pub fn bus_request(msg: &BTreeMap<u32, Val>) -> Option<SpiTransfer> {
+    let req = decode(msg.get(&7)?.as_bytes());
+    let spi = decode(req.get(&3)?.as_bytes()); // BusRequest.op.spi = 3
+    Some(SpiTransfer {
+        correlation_id: req.get(&1).map(|v| v.as_varint()).unwrap_or(0),
+        tx: spi.get(&3).map(|v| v.as_bytes().to_vec()).unwrap_or_default(),
+        rx_len: spi.get(&4).map(|v| v.as_varint()).unwrap_or(0) as u32,
+    })
 }
 
 /// Whether a `RegisterAck` took the registration, and its reject reason if not.
@@ -321,6 +381,57 @@ mod tests {
         // last repeated claim wins in the map: the time claim (Claim.time=23).
         let last_claim = decode(reg.get(&3).unwrap().as_bytes());
         assert!(last_claim.contains_key(&23));
+    }
+
+    #[test]
+    fn spi_claim_shape() {
+        let m = decode(&spi_claim(23, 22, 21));
+        let spi = decode(m.get(&3).unwrap().as_bytes()); // Claim.spi = 3
+        assert_eq!(spi.get(&1).unwrap().as_varint(), 23); // cs_pin
+        assert_eq!(spi.get(&2).unwrap().as_varint(), 22); // clk_pin
+        assert_eq!(spi.get(&3).unwrap().as_varint(), 21); // mosi_pin
+        assert_eq!(spi.get(&7).unwrap().as_varint(), 1); // cs_active_high
+    }
+
+    #[test]
+    fn bus_request_decodes_spi_transfer() {
+        // EmulatorMessage.bus_request(7){ correlation_id(1)=9, spi(3){ tx(3)=..,
+        // rx_len(4)=0 } }
+        let spi = {
+            let mut b = ld(3, &[0x01, 0xaa, 0xbb]); // SpiTransfer.tx = 3
+            b.extend_from_slice(&field(4, 0)); // SpiTransfer.rx_len = 4
+            b
+        };
+        let req = {
+            let mut b = field(1, 9); // BusRequest.correlation_id = 1
+            b.extend_from_slice(&ld(3, &spi)); // BusRequest.op.spi = 3
+            b
+        };
+        let msg = ld(7, &req); // EmulatorMessage.bus_request = 7
+        let xfer = bus_request(&decode(&msg)).unwrap();
+        assert_eq!(xfer.correlation_id, 9);
+        assert_eq!(xfer.tx, vec![0x01, 0xaa, 0xbb]);
+        assert_eq!(xfer.rx_len, 0);
+
+        // An I2C request (no spi sub-field) is not an SPI transfer.
+        let i2c = ld(7, &field(1, 1));
+        assert_eq!(bus_request(&decode(&i2c)), None);
+    }
+
+    #[test]
+    fn bus_reply_shape() {
+        // A read: rx_len bytes come back.
+        let m = decode(&bus_reply(9, &[0xff, 0xff]));
+        let r = decode(m.get(&8).unwrap().as_bytes()); // EmulatorMessage.bus_reply = 8
+        assert_eq!(r.get(&1).unwrap().as_varint(), 9); // correlation_id
+        assert_eq!(r.get(&2).unwrap().as_varint(), 1); // ack = true
+        assert_eq!(r.get(&3).unwrap().as_bytes(), &[0xff, 0xff]); // data
+        assert_eq!(r.get(&4).unwrap().as_varint(), 2); // op = BUS_OP_SPI
+
+        // An empty (would-be write) reply omits the data field.
+        let m = decode(&bus_reply(1, &[]));
+        let r = decode(m.get(&8).unwrap().as_bytes());
+        assert!(r.get(&3).is_none());
     }
 
     #[test]

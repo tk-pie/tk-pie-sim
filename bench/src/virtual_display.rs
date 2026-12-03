@@ -23,6 +23,13 @@ impl VirtualDisplay {
         }
     }
 
+    /// Overwrite the whole framebuffer with a decoded frame (from the cosim SPI
+    /// observer), complementing the per-pixel `KeyboardDisplay` path used by the
+    /// static placeholder.
+    pub fn set_frame(&mut self, frame: &[[Color; DISP_WIDTH]; DISP_HEIGHT]) {
+        self.pixels = *frame;
+    }
+
     /// Inherent helper so callers don't go through the trait's `fill_white`.
     pub fn fill_white_pixels(&mut self) {
         for row in &mut self.pixels {

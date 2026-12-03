@@ -39,7 +39,11 @@ impl Harness {
     /// prerequisites are missing.
     pub fn start() -> Option<Harness> {
         let root = repo_root();
-        let firmware = root.join("firmware/merged.bin");
+        // Default to firmware/merged.bin; TK_PIE_FIRMWARE overrides it (e.g. to
+        // point at a niceview-enabled image for the screen test).
+        let firmware = std::env::var_os("TK_PIE_FIRMWARE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("firmware/merged.bin"));
         if !esp_emu_available() {
             eprintln!("skipped: esp-emu not found (set ESP_EMU or install to ~/.local/bin)");
             return None;
@@ -96,5 +100,19 @@ impl Harness {
     /// Sleep `dur`, letting the emulator settle (serial keeps buffering).
     pub fn settle(&self, dur: Duration) {
         std::thread::sleep(dur);
+    }
+
+    /// Wait up to `timeout` for the cosim SPI observer to decode a niceview
+    /// frame from the firmware's writes. Returns the elapsed time when one
+    /// arrives, else `None`.
+    pub fn wait_for_screen(&self, timeout: Duration) -> Option<f64> {
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            if self.session.shared.lock().unwrap().screen.is_some() {
+                return Some(start.elapsed().as_secs_f64());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        None
     }
 }

@@ -21,13 +21,32 @@ pub struct Switch {
     pub coord: Vec<i64>,
 }
 
-/// The parsed `board.json`. Unknown fields (the free-form `comment`, the
-/// phase-2 `niceview_spi_todo` block, …) are ignored.
+/// The niceview display's SPI wiring, from `board.json`'s `niceview` block.
+/// Optional: a board without a screen simply omits it (keys-only). Extra keys
+/// in the block (`comment`, `bit_order`, `cs_note`, …) are ignored.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Niceview {
+    /// SPI bus name, for the record (e.g. `"SPI2"`). Not used for routing.
+    #[serde(default)]
+    pub bus: String,
+    /// Clock pad (SCK).
+    pub sck: u32,
+    /// Data-out pad (MOSI).
+    pub mosi: u32,
+    /// Chip-select pad: a plain active-high GPIO, not the controller's CS.
+    pub cs: u32,
+}
+
+/// The parsed `board.json`. Unknown fields (the free-form `comment`, …) are
+/// ignored.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Board {
     #[serde(default = "default_chip")]
     pub chip: String,
     pub switches: Vec<Switch>,
+    /// The niceview display's SPI wiring, if the board has a screen.
+    #[serde(default)]
+    pub niceview: Option<Niceview>,
 }
 
 fn default_chip() -> String {

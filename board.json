@@ -11,9 +11,9 @@
     { "switch_index": 4, "gpio": 1,  "label": "S17", "coord": [4, 0] },
     { "switch_index": 5, "gpio": 14, "label": "S18", "coord": [5, 0] }
   ],
-  "niceview_spi_todo": {
-    "comment": "Screen is phase-2: the niceview SPI driver is a separate binary (niceview/device on feature/niceview-support), not wired into `left` yet.",
+  "niceview": {
+    "comment": "The 160x68 Sharp LCD, driven by `left` over SPI2 (niceview_task in lib/src/entry_esp32.rs). The bench observes these SPI writes over cosim and reconstructs the framebuffer.",
     "bus": "SPI2", "sck": 22, "mosi": 21, "cs": 23, "bit_order": "lsb_first",
-    "cs_note": "CS is a plain active-high GPIO, not the SPI peripheral hardware CS -- esp-emu spi_claim(cs) routing is unverified for this."
+    "cs_note": "CS (GPIO23) is a plain active-high GPIO, not the SPI peripheral hardware CS, so the SpiClaim sets cs_active_high=true."
   }
 }

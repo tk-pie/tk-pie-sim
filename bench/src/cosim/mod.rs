@@ -8,8 +8,12 @@
 
 use std::collections::VecDeque;
 
+use niceview_lib::color::Color;
+use niceview_lib::{DISP_HEIGHT, DISP_WIDTH};
+
 use crate::board::Switch;
 
+pub mod niceview_decode;
 pub mod session;
 pub mod wire;
 
@@ -27,4 +31,10 @@ pub struct Shared {
     pub switches: Vec<Switch>,
     /// The firmware console (bounded ring buffer).
     pub log: VecDeque<String>,
+    /// The latest niceview frame decoded from the firmware's SPI writes, or
+    /// `None` until the firmware has painted its first frame.
+    pub screen: Option<Box<[[Color; DISP_WIDTH]; DISP_HEIGHT]>>,
+    /// Bumped whenever `screen` is replaced, so the UI can tell a new frame has
+    /// arrived without comparing framebuffers.
+    pub screen_seq: u64,
 }

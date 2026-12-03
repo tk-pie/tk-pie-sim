@@ -26,8 +26,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::board::{Board, Switch};
+use crate::board::{Board, Niceview, Switch};
 
+use super::niceview_decode::FrameAccumulator;
 use super::wire;
 use super::Shared;
 
@@ -98,6 +99,10 @@ struct Inner {
     stop: AtomicBool,
     gpios: Vec<u32>,
     grant_ms: f64,
+    /// The niceview display's SPI wiring, if the board has a screen. When set,
+    /// the session claims the display's chip-select and reconstructs its
+    /// framebuffer from the firmware's SPI writes.
+    niceview: Option<Niceview>,
 }
 
 impl Inner {
@@ -174,6 +179,7 @@ impl EmuSession {
     pub fn start(config: Config) -> std::io::Result<EmuSession> {
         let switches: Vec<Switch> = config.board.switches.clone();
         let gpios = config.board.gpios();
+        let niceview = config.board.niceview.clone();
 
         // A free port if the caller did not pin one.
         let port = if config.cosim_port != 0 {
@@ -211,6 +217,8 @@ impl EmuSession {
             error: None,
             switches,
             log: Default::default(),
+            screen: None,
+            screen_seq: 0,
         }));
 
         let inner = Arc::new(Inner {
@@ -224,6 +232,7 @@ impl EmuSession {
             stop: AtomicBool::new(false),
             gpios,
             grant_ms: config.grant_ms,
+            niceview,
         });
 
         let mut threads = Vec::new();
@@ -336,11 +345,22 @@ fn run_cosim(inner: Arc<Inner>, shared: Arc<Mutex<Shared>>, port: u16) {
     };
     *inner.stream.lock().unwrap() = Some(stream);
 
-    // Register as one consumer claiming the switch pads and the clock.
-    let claims = vec![
+    // Register as one consumer claiming the switch pads, the clock, and — if the
+    // board has a screen — the niceview display's chip-select, so the firmware's
+    // SPI writes to it are routed to us.
+    let mut claims = vec![
         wire::gpio_claim(inner.gpios.iter().fold(0u64, |m, g| m | (1u64 << g))),
         wire::time_claim(),
     ];
+    if let Some(nv) = &inner.niceview {
+        claims.push(wire::spi_claim(nv.cs, nv.sck, nv.mosi));
+        log::info!(
+            "claiming niceview SPI (cs={}, sck={}, mosi={}, active-high)",
+            nv.cs,
+            nv.sck,
+            nv.mosi
+        );
+    }
     if let Err(e) = inner.send(&wire::register("tk-pie-sim keys", &claims)) {
         set_error(&shared, &format!("register send failed: {e}"));
         return;
@@ -374,7 +394,11 @@ fn run_cosim(inner: Arc<Inner>, shared: Arc<Mutex<Shared>>, port: u16) {
         thread::spawn(move || pace_clock(inner))
     };
 
-    // Read loop: decode frames, track emulated time for `now_estimate`.
+    // Read loop: decode frames, track emulated time for `now_estimate`, and
+    // reconstruct the niceview framebuffer from the firmware's SPI writes.
+    let mut screen = FrameAccumulator::new();
+    let mut logged_first_xfer = false;
+    let mut logged_first_frame = false;
     loop {
         if inner.stop.load(Ordering::Acquire) {
             break;
@@ -382,11 +406,41 @@ fn run_cosim(inner: Arc<Inner>, shared: Arc<Mutex<Shared>>, port: u16) {
         match wire::recv(&mut read_half) {
             Ok(Some((_topic, payload))) => {
                 let msg = wire::decode(&payload);
-                let mut c = inner.clock.lock().unwrap();
-                if let Some(t) = wire::sim_time(&msg) {
-                    c.now = t;
+                {
+                    let mut c = inner.clock.lock().unwrap();
+                    if let Some(t) = wire::sim_time(&msg) {
+                        c.now = t;
+                    }
+                    c.now_wall = Some(Instant::now());
                 }
-                c.now_wall = Some(Instant::now());
+                if let Some(xfer) = wire::bus_request(&msg) {
+                    if !logged_first_xfer {
+                        logged_first_xfer = true;
+                        log::info!(
+                            "niceview SPI: first transfer ({} bytes, first={:02x?}, rx_len={})",
+                            xfer.tx.len(),
+                            &xfer.tx[..xfer.tx.len().min(4)],
+                            xfer.rx_len
+                        );
+                    }
+                    // Answer only a transfer that reads; a write-only one
+                    // (rx_len 0, which is all the display sends) is not awaited
+                    // and a reply to it is refused.
+                    if xfer.rx_len > 0 {
+                        let padding = vec![0xFFu8; xfer.rx_len as usize];
+                        let _ = inner.send(&wire::bus_reply(xfer.correlation_id, &padding));
+                    }
+                    screen.push(&xfer.tx);
+                    while let Some(frame) = screen.next_frame() {
+                        if !logged_first_frame {
+                            logged_first_frame = true;
+                            log::info!("niceview SPI: first frame decoded (live)");
+                        }
+                        let mut s = shared.lock().unwrap();
+                        s.screen = Some(frame);
+                        s.screen_seq = s.screen_seq.wrapping_add(1);
+                    }
+                }
             }
             Ok(None) | Err(_) => break, // emulator left
         }

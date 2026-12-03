@@ -168,6 +168,12 @@ struct BenchApp {
     display: VirtualDisplay,
     /// Per-switch "currently held" state, to emit press/release edges.
     held: Vec<bool>,
+    /// `screen_seq` of the last frame pushed into `display`, so we only re-blit
+    /// when the session has decoded a newer one.
+    last_screen_seq: u64,
+    /// True once a real firmware frame has been shown (the panel then drops its
+    /// "waiting…" hint). Reset on restart.
+    screen_live: bool,
 }
 
 impl BenchApp {
@@ -178,8 +184,9 @@ impl BenchApp {
             startup_error: None,
             display: VirtualDisplay::new(),
             held: Vec::new(),
+            last_screen_seq: 0,
+            screen_live: false,
         };
-        app.draw_placeholder_screen();
         app.start_emulator();
         app
     }
@@ -189,6 +196,11 @@ impl BenchApp {
     /// reportable here.
     fn start_emulator(&mut self) {
         self.session = None;
+        // Reset the screen to the placeholder until the fresh session decodes
+        // the firmware's first frame.
+        self.last_screen_seq = 0;
+        self.screen_live = false;
+        self.draw_placeholder_screen();
         match EmuSession::start(self.config.clone()) {
             Ok(s) => {
                 self.session = Some(s);
@@ -201,8 +213,8 @@ impl BenchApp {
         }
     }
 
-    /// Phase-1 screen content: a static layout, until a SPI observer feeds the
-    /// real framebuffer. Mirrors what the niceview POC draws.
+    /// Initial screen content, shown until the cosim SPI observer decodes the
+    /// firmware's first real frame. Mirrors what the niceview POC draws.
     fn draw_placeholder_screen(&mut self) {
         use niceview_lib::{Icon, KeyboardDisplay, TextVariant};
         self.display.fill_white_pixels();
@@ -210,7 +222,7 @@ impl BenchApp {
         self.display
             .draw_text("SIL bench - keys live", 4, 30, TextVariant::Regular);
         self.display
-            .draw_text("screen: phase 2", 4, 40, TextVariant::Regular);
+            .draw_text("waiting for SPI...", 4, 40, TextVariant::Regular);
         self.display.draw_icon(Icon::BluetoothDisconnected, 140, 24);
         self.display.draw_icon(Icon::BatteryFull, 70, 52);
     }
@@ -251,6 +263,21 @@ impl eframe::App for BenchApp {
             self.start_emulator();
         }
 
+        // Pull the latest decoded niceview frame (if newer) and blit it into the
+        // display. Cloning out under the lock keeps the lock short and avoids
+        // borrowing `self.session` while mutating `self.display`.
+        let new_frame = self.session.as_ref().and_then(|session| {
+            let s = session.shared.lock().unwrap();
+            (s.screen_seq != self.last_screen_seq)
+                .then(|| s.screen.as_ref().map(|f| (s.screen_seq, f.clone())))
+                .flatten()
+        });
+        if let Some((seq, frame)) = new_frame {
+            self.display.set_frame(&frame);
+            self.last_screen_seq = seq;
+            self.screen_live = true;
+        }
+
         let session = self.session.as_ref();
 
         egui::TopBottomPanel::bottom("log")
@@ -261,7 +288,7 @@ impl eframe::App for BenchApp {
             });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui::screen::show(ui, &self.display);
+            ui::screen::show(ui, &self.display, self.screen_live);
             ui.separator();
             ui::keys::show(ui, session, &mut self.held);
         });
