@@ -8,25 +8,64 @@
 //!   * niceview VirtualDisplay is shown as a placeholder; it will be fed by a
 //!     SPI observer once the firmware drives the screen (phase 2).
 //!
-//! Config comes from the environment, with defaults relative to the crate:
-//!   TK_PIE_FIRMWARE   merged flash image      (default <repo>/firmware/merged.bin)
-//!   TK_PIE_BOARD      board map               (default <repo>/board.json)
-//!   TK_PIE_CHIP       target chip             (default board.json's `chip`)
-//!   TK_PIE_GRANT_MS   clock grant slice (ms)  (default 10)
-//!   TK_PIE_COSIM_PORT cosim TCP port          (default: a free port)
-//!   ESP_EMU           esp-emu binary          (default: PATH / ~/.local/bin)
+//! Configuration is passed as CLI arguments (see [`Cli`], `--help`). The merged
+//! flash image is required (`--firmware`); everything else has a default and an
+//! environment-variable fallback:
+//!   --firmware/-f     merged flash image      (required)
+//!   --board           board map               (default <repo>/board.json)   [TK_PIE_BOARD]
+//!   --chip            target chip             (default board.json's `chip`) [TK_PIE_CHIP]
+//!   --grant-ms        clock grant slice (ms)  (default 10)                  [TK_PIE_GRANT_MS]
+//!   --cosim-port      cosim TCP port          (default: a free port)        [TK_PIE_COSIM_PORT]
+//!   --esp-emu         esp-emu binary          (default: PATH / ~/.local/bin)[ESP_EMU]
+//!
+//! Dependencies are validated up front in [`preflight`]: a missing esp-emu,
+//! missing/ELF firmware, or an unreadable board.json is a hard exit (non-zero)
+//! with a clear message — before any window opens.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use clap::Parser;
 use eframe::egui;
 
 use tk_pie_bench::board::Board;
+use tk_pie_bench::cosim::session::resolve_esp_emu;
 use tk_pie_bench::cosim::{Config, EmuSession};
 
 mod ui;
 mod virtual_display;
 
 use virtual_display::VirtualDisplay;
+
+/// egui SIL bench: drives the real tk-pie firmware in esp-emu over cosim.
+#[derive(Parser, Debug)]
+#[command(name = "tk-pie-bench", version, about)]
+struct Cli {
+    /// Merged flash image to boot (raw or Intel HEX). NOT a raw cargo ELF —
+    /// build it with `espflash save-image --merge` (see the README).
+    #[arg(short, long, value_name = "PATH")]
+    firmware: PathBuf,
+
+    /// Board map (switch → GPIO). Defaults to <repo>/board.json.
+    #[arg(long, value_name = "PATH", env = "TK_PIE_BOARD")]
+    board: Option<PathBuf>,
+
+    /// Target chip (e.g. esp32c6); overrides board.json's `chip`.
+    #[arg(long, value_name = "STRING", env = "TK_PIE_CHIP")]
+    chip: Option<String>,
+
+    /// Emulated-time slice granted per wall-clock tick, in ms (lower = less
+    /// input latency, more grant messages).
+    #[arg(long, value_name = "F64", env = "TK_PIE_GRANT_MS", default_value_t = 10.0)]
+    grant_ms: f64,
+
+    /// Cosim TCP port; 0 picks a free one.
+    #[arg(long, value_name = "U16", env = "TK_PIE_COSIM_PORT", default_value_t = 0)]
+    cosim_port: u16,
+
+    /// esp-emu binary; overrides discovery (ESP_EMU / PATH / ~/.local/bin).
+    #[arg(long, value_name = "PATH", env = "ESP_EMU")]
+    esp_emu: Option<PathBuf>,
+}
 
 fn repo_root() -> PathBuf {
     // The bench crate lives at <repo>/bench; the SIL assets are one level up.
@@ -36,35 +75,61 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Build the session config from the environment and board.json. Returns the
-/// config and the firmware path to existence-check.
-fn load_config() -> Result<Config, String> {
-    let root = repo_root();
-    let firmware = std::env::var("TK_PIE_FIRMWARE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| root.join("firmware/merged.bin"));
-    let board_path = std::env::var("TK_PIE_BOARD")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| root.join("board.json"));
+/// True if the file begins with the ELF magic (`\x7fELF`) — i.e. a raw cargo ELF
+/// rather than a merged flash image esp-emu can boot.
+fn is_elf(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).is_ok() && magic == *b"\x7fELF"
+}
 
+/// Validate every dependency up front and build the session [`Config`], or return
+/// a human-readable reason to exit on. Run in `main` before the window opens, so
+/// a missing tool fails fast instead of surfacing as a soft label.
+fn preflight(cli: &Cli) -> Result<Config, String> {
+    // 1. esp-emu present (explicit path or discovery), and remembered so the
+    //    launch uses the very binary we checked.
+    let esp_emu = resolve_esp_emu(cli.esp_emu.as_deref()).ok_or_else(|| match &cli.esp_emu {
+        Some(p) => format!("esp-emu not found at {}", p.display()),
+        None => "esp-emu not found (set ESP_EMU, or install it on PATH or in ~/.local/bin)"
+            .to_string(),
+    })?;
+
+    // 2. firmware exists.
+    if !cli.firmware.is_file() {
+        return Err(format!("no image at {}", cli.firmware.display()));
+    }
+
+    // 3. firmware is a merged flash image, not a raw ELF.
+    if is_elf(&cli.firmware) {
+        return Err(format!(
+            "{} looks like a raw ELF; esp-emu needs a merged flash image — \
+             run `espflash save-image --merge` (see README)",
+            cli.firmware.display()
+        ));
+    }
+
+    // 4. board.json parses.
+    let board_path = cli
+        .board
+        .clone()
+        .unwrap_or_else(|| repo_root().join("board.json"));
     let board = Board::from_path(&board_path)
         .map_err(|e| format!("failed to read {}: {e}", board_path.display()))?;
 
-    let mut config = Config::new(firmware, board);
-    if let Ok(chip) = std::env::var("TK_PIE_CHIP") {
-        config.chip = chip;
-    }
-    if let Ok(ms) = std::env::var("TK_PIE_GRANT_MS") {
-        if let Ok(ms) = ms.parse() {
-            config.grant_ms = ms;
-        }
-    }
-    if let Ok(port) = std::env::var("TK_PIE_COSIM_PORT") {
-        if let Ok(port) = port.parse() {
-            config.cosim_port = port;
-        }
-    }
-    Ok(config)
+    let chip = cli.chip.clone().unwrap_or_else(|| board.chip.clone());
+
+    Ok(Config {
+        firmware: cli.firmware.clone(),
+        board,
+        chip,
+        esp_emu_path: Some(esp_emu),
+        cosim_port: cli.cosim_port,
+        grant_ms: cli.grant_ms,
+    })
 }
 
 fn main() -> eframe::Result<()> {
@@ -73,6 +138,15 @@ fn main() -> eframe::Result<()> {
         .parse_default_env()
         .init();
 
+    let cli = Cli::parse();
+    let config = match preflight(&cli) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([760.0, 720.0]),
         ..Default::default()
@@ -80,14 +154,16 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "tk-pie-sim",
         options,
-        Box::new(move |cc| Ok(Box::new(BenchApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(BenchApp::new(cc, config)))),
     )
 }
 
 struct BenchApp {
-    config: Option<Config>,
+    /// The validated config (from pre-flight); kept so "restart emulator" can
+    /// relaunch from the same settings.
+    config: Config,
     session: Option<EmuSession>,
-    /// A fatal startup error (missing firmware, bad board.json, spawn failure).
+    /// A spawn failure from a (re)start; the pre-flight catches everything else.
     startup_error: Option<String>,
     display: VirtualDisplay,
     /// Per-switch "currently held" state, to emit press/release edges.
@@ -95,40 +171,25 @@ struct BenchApp {
 }
 
 impl BenchApp {
-    fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(_cc: &eframe::CreationContext<'_>, config: Config) -> Self {
         let mut app = BenchApp {
-            config: None,
+            config,
             session: None,
             startup_error: None,
             display: VirtualDisplay::new(),
             held: Vec::new(),
         };
         app.draw_placeholder_screen();
-        match load_config() {
-            Ok(config) => {
-                app.config = Some(config);
-                app.start_emulator();
-            }
-            Err(e) => app.startup_error = Some(e),
-        }
+        app.start_emulator();
         app
     }
 
-    /// (Re)launch esp-emu from the loaded config, after checking the firmware
-    /// image exists (with build guidance if not).
+    /// (Re)launch esp-emu from the validated config. The firmware/esp-emu
+    /// existence checks already happened in pre-flight; only a spawn failure is
+    /// reportable here.
     fn start_emulator(&mut self) {
         self.session = None;
-        let Some(config) = self.config.clone() else {
-            return;
-        };
-        if !config.firmware.is_file() {
-            self.startup_error = Some(format!(
-                "no firmware image at {} — build it with firmware/build-image.sh",
-                config.firmware.display()
-            ));
-            return;
-        }
-        match EmuSession::start(config) {
+        match EmuSession::start(self.config.clone()) {
             Ok(s) => {
                 self.session = Some(s);
                 self.startup_error = None;

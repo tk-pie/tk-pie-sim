@@ -19,7 +19,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -463,16 +463,23 @@ pub fn find_esp_emu() -> PathBuf {
     PathBuf::from("esp-emu")
 }
 
+/// Resolve the esp-emu binary to a concrete executable file: an explicit
+/// `--esp-emu`/`ESP_EMU` path if given, else discovery via [`find_esp_emu`]
+/// (which already consults `ESP_EMU`, `PATH`, and `~/.local/bin`). Returns `None`
+/// when no such file exists, so a caller can treat that as "not installed". The
+/// resolved path is stored in [`Config::esp_emu_path`] so the pre-flight check
+/// and the actual launch agree on which binary to run.
+pub fn resolve_esp_emu(explicit: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    let found = find_esp_emu();
+    found.is_file().then_some(found)
+}
+
 /// Whether esp-emu can be found (for test prerequisite checks).
 pub fn esp_emu_available() -> bool {
-    find_esp_emu().is_file() || {
-        // A bare "esp-emu" resolved via PATH by Command still counts.
-        std::env::var("PATH")
-            .map(|path| {
-                std::env::split_paths(&path).any(|d| d.join("esp-emu").is_file())
-            })
-            .unwrap_or(false)
-    }
+    resolve_esp_emu(None).is_some()
 }
 
 fn push_log(shared: &Arc<Mutex<Shared>>, line: String) {

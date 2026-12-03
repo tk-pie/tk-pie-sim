@@ -41,36 +41,59 @@ Validated end-to-end:
 
 ## Prerequisites
 
-- A **tk-pie checkout** (for building the firmware image). Point `FIRMWARE_SRC`
-  at it; default is `../tk-pie`.
+- A **tk-pie checkout** (for building the firmware image, see below).
 - `esp-emu`, `espflash`, the `riscv32imac-unknown-none-elf` Rust target, and the
   eframe GUI libs. The devcontainer installs all of these
   (`.devcontainer/setup.sh`).
 
+## Build the firmware image
+
+The bench boots the **real** firmware — a merged flash image, **not** a raw
+cargo ELF (esp-emu auto-detects raw-binary or Intel HEX; it rejects an ELF). You
+build the image yourself with two commands, in your tk-pie checkout:
+
+```sh
+# 1. build the real `left` keyboard binary for the chip's target
+cargo build --release -p tk-pie-esp32 --bin left --target riscv32imac-unknown-none-elf
+
+# 2. merge it into a single flash image (no ESP-IDF toolchain needed; the
+#    esp-bootloader-esp-idf crate provides the 2nd-stage bootloader)
+espflash save-image --chip esp32c6 --merge --flash-size 4mb \
+    target/riscv32imac-unknown-none-elf/release/left merged.bin
+```
+
+That `merged.bin` is what you hand the bench.
+
 ## Run
 
 ```sh
-# 1. (host, once) allow the container/app to open local GUI windows:
+# (host, once) allow the container/app to open local GUI windows:
 xhost +local:
 
-# 2. build the real firmware image from your tk-pie checkout
-FIRMWARE_SRC=/path/to/tk-pie ./firmware/build-image.sh      # -> firmware/merged.bin
-
-# 3. launch the bench (it spawns esp-emu + cosim)
-./scripts/run.sh
-
-# or directly:
-cargo run --manifest-path bench/Cargo.toml
+# launch the bench (it spawns esp-emu + cosim) with the merged image:
+cargo run --manifest-path bench/Cargo.toml -- --firmware /path/to/merged.bin
 ```
+
+`--firmware` is required. All other settings have defaults (and env fallbacks);
+see `cargo run --manifest-path bench/Cargo.toml -- --help`:
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--firmware`, `-f` | — | *(required)* merged flash image |
+| `--board` | `TK_PIE_BOARD` | `<repo>/board.json` |
+| `--chip` | `TK_PIE_CHIP` | board.json's `chip` |
+| `--grant-ms` | `TK_PIE_GRANT_MS` | `10` |
+| `--cosim-port` | `TK_PIE_COSIM_PORT` | `0` (free port) |
+| `--esp-emu` | `ESP_EMU` | PATH / `~/.local/bin` |
+
+The bench validates its dependencies up front: a missing esp-emu, a
+missing/ELF firmware, or an unreadable board.json exits non-zero with a clear
+message **before** the window opens.
 
 Click and **hold** a key: the mapped GPIO is driven low for as long as you hold,
 so press-and-hold exercises mod-tap timing against the real keypress logic.
 Release to let go. The firmware console (with `[test] got event … Press/Release`)
 streams into the log panel.
-
-The bench finds its assets relative to the crate (`../firmware/merged.bin`,
-`../board.json`); override with `TK_PIE_FIRMWARE`, `TK_PIE_BOARD`, `TK_PIE_CHIP`,
-`TK_PIE_GRANT_MS`, `TK_PIE_COSIM_PORT`, or point `ESP_EMU` at the emulator binary.
 
 ### Just the emulator
 
@@ -100,14 +123,12 @@ cargo test --manifest-path bench/Cargo.toml -- --test-threads=1
 
 | Path | What |
 |------|------|
-| `firmware/build-image.sh` | build `left` for riscv32 + `espflash save-image --merge` → `merged.bin` |
 | `board.json` | switch→GPIO map (mirrors `esp32/src/left.rs`); phase-2 niceview SPI notes |
 | `cosim/proto/esp_cosim.proto` | the language-neutral cosim wire schema (the Rust codec cites its field numbers) |
 | `bench/` | the whole SIL: egui UI + the cosim layer, one process |
 | `bench/src/cosim/` | launch esp-emu, speak cosim (`wire.rs` codec, `session.rs` relay logic) |
 | `bench/src/board.rs` | `board.json` parsing (switch→GPIO, claim mask) |
 | `bench/vendor/niceview-lib/` | vendored niceview render lib (fonts, icons, framebuffer) |
-| `scripts/run.sh` | build image (if needed) → run the bench |
 | `bench/tests/smoke.rs` | headless press-after-boot round-trip (cosim → firmware → serial) |
 | `bench/tests/idle_latency.rs` | headless: press onto an *idle* emulator, assert the event is near-immediate |
 | `bench/tests/tap.rs` | headless: fast back-to-back press+release (a tap), assert it isn't lost |

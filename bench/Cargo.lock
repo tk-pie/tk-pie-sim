@@ -3601,6 +3601,7 @@ dependencies = [
 name = "tk-pie-bench"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "eframe",
  "egui",
  "env_logger",

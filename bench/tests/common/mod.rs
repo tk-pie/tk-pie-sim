@@ -46,7 +46,7 @@ impl Harness {
         }
         if !firmware.is_file() {
             eprintln!(
-                "skipped: no firmware image at {} (run firmware/build-image.sh)",
+                "skipped: no firmware image at {} (build it — see the README \"Build the firmware image\" steps)",
                 firmware.display()
             );
             return None;
