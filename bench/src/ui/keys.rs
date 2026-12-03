@@ -1,0 +1,88 @@
+//! Virtual-keys panel: a clickable grid of the firmware's switches. Pressing
+//! (and holding) a key drives the mapped GPIO on the real firmware via the
+//! relay, so press-and-hold exercises mod-tap timing against real keypress
+//! logic.
+
+use eframe::egui::{self, Ui};
+
+use crate::cosim_client::{RelayClient, Switch};
+
+const KEY_SIZE: f32 = 64.0;
+
+pub fn show(ui: &mut Ui, client: Option<&RelayClient>, held: &mut Vec<bool>) {
+    ui.horizontal(|ui| {
+        ui.heading("keys");
+        ui.add_space(8.0);
+        ui.weak("click-hold to press; release to let go");
+    });
+
+    let Some(client) = client else {
+        ui.weak("waiting for relay… (run scripts/run.sh)");
+        return;
+    };
+
+    // Snapshot switch metadata from the relay's `hello`.
+    let switches: Vec<Switch> = {
+        let s = client.shared.lock().unwrap();
+        s.switches.clone()
+    };
+
+    if switches.is_empty() {
+        ui.weak("waiting for board map from relay…");
+        return;
+    }
+
+    if held.len() != switches.len() {
+        held.clear();
+        held.resize(switches.len(), false);
+    }
+
+    // Lay the keys out by their board coord (row, col); fall back to a row.
+    let max_col = switches
+        .iter()
+        .map(|s| s.coord.first().copied().unwrap_or(0))
+        .max()
+        .unwrap_or(0);
+
+    egui::Grid::new("keys_grid")
+        .spacing([8.0, 8.0])
+        .show(ui, |ui| {
+            // v1 layout is a single row of 6; this still works if coords grow.
+            let mut current_row = switches
+                .first()
+                .and_then(|s| s.coord.get(1).copied())
+                .unwrap_or(0);
+            for (i, sw) in switches.iter().enumerate() {
+                let row = sw.coord.get(1).copied().unwrap_or(0);
+                if row != current_row {
+                    ui.end_row();
+                    current_row = row;
+                }
+                let label = if sw.label.is_empty() {
+                    format!("#{}", sw.switch_index)
+                } else {
+                    format!("{}\nGPIO{}", sw.label, sw.gpio)
+                };
+                let btn = egui::Button::new(label)
+                    .min_size(egui::vec2(KEY_SIZE, KEY_SIZE))
+                    .fill(if held[i] {
+                        egui::Color32::from_rgb(70, 110, 90)
+                    } else {
+                        egui::Color32::from_gray(50)
+                    });
+                let resp = ui.add(btn);
+
+                // Edge-detect hold state -> press / release on the real pin.
+                let down = resp.is_pointer_button_down_on();
+                if down && !held[i] {
+                    client.press(sw.gpio);
+                    held[i] = true;
+                } else if !down && held[i] {
+                    client.release(sw.gpio);
+                    held[i] = false;
+                }
+            }
+            ui.end_row();
+            let _ = max_col;
+        });
+}
