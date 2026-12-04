@@ -9,16 +9,13 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use tk_pie_bench::board::Board;
-use tk_pie_bench::cosim::session::esp_emu_available;
-use tk_pie_bench::cosim::{Config, EmuSession};
+use tk_pie_sim::board::Board;
+use tk_pie_sim::cosim::session::esp_emu_available;
+use tk_pie_sim::cosim::{Config, EmuSession};
 
-/// The SIL repo root (one level above the `bench` crate).
+/// The SIL repo root (the crate directory).
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_path_buf()
 }
 
 /// A GPIO that maps to a real switch (default 9 = switch #2, as the Python

@@ -4,8 +4,8 @@
 
 use eframe::egui::{self, Ui};
 
-use tk_pie_bench::board::Switch;
-use tk_pie_bench::cosim::EmuSession;
+use tk_pie_sim::board::Switch;
+use tk_pie_sim::cosim::EmuSession;
 
 const KEY_SIZE: f32 = 64.0;
 

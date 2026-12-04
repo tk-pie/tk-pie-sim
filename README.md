@@ -12,7 +12,7 @@ speaks the co-simulation protocol directly (no Python, no separate relay).
 
 ```
   ┌────────────────────────────┐  --cosim-tcp (protobuf)   ┌──────────────────────────────┐
-  │ esp-emu --chip esp32c6      │ ◀──────────────────────▶ │ bench/   (one egui process)   │
+  │ esp-emu --chip esp32c6      │ ◀──────────────────────▶ │ repo root (one egui process)  │
   │   REAL tk-pie `left` image  │  GPIO drive (keypress)   │  • cosim/ : spawn esp-emu,     │
   │   (espflash merge)          │  firmware console (stdout)│    register, pace clock, drive │
   └────────────────────────────┘                           │  • virtual-keys panel          │
@@ -67,11 +67,11 @@ That `merged.bin` is what you hand the bench.
 
 ```sh
 # launch the bench (it spawns esp-emu + cosim) with the merged image:
-cargo run --manifest-path bench/Cargo.toml -- --firmware /path/to/merged.bin
+cargo run -- --firmware /path/to/merged.bin
 ```
 
 `--firmware` is required. All other settings have defaults (and env fallbacks);
-see `cargo run --manifest-path bench/Cargo.toml -- --help`:
+see `cargo run -- --help`:
 
 | Flag | Env | Default |
 |------|-----|---------|
@@ -104,7 +104,7 @@ Headless integration tests drive the cosim layer (no GUI) against the real
 firmware in esp-emu:
 
 ```sh
-cargo test --manifest-path bench/Cargo.toml
+cargo test
 ```
 
 Each integration test **skips** (prints a reason, still passes) if esp-emu or
@@ -112,7 +112,7 @@ Each integration test **skips** (prints a reason, still passes) if esp-emu or
 them one at a time if the machine is loaded:
 
 ```sh
-cargo test --manifest-path bench/Cargo.toml -- --test-threads=1
+cargo test -- --test-threads=1
 ```
 
 ## Layout
@@ -121,13 +121,13 @@ cargo test --manifest-path bench/Cargo.toml -- --test-threads=1
 |------|------|
 | `board.json` | switch→GPIO map (mirrors `esp32/src/left.rs`); phase-2 niceview SPI notes |
 | `cosim/proto/esp_cosim.proto` | the language-neutral cosim wire schema (the Rust codec cites its field numbers) |
-| `bench/` | the whole SIL: egui UI + the cosim layer, one process |
-| `bench/src/cosim/` | launch esp-emu, speak cosim (`wire.rs` codec, `session.rs` relay logic) |
-| `bench/src/board.rs` | `board.json` parsing (switch→GPIO, claim mask) |
-| `bench/vendor/niceview-lib/` | vendored niceview render lib (fonts, icons, framebuffer) |
-| `bench/tests/smoke.rs` | headless press-after-boot round-trip (cosim → firmware → serial) |
-| `bench/tests/idle_latency.rs` | headless: press onto an *idle* emulator, assert the event is near-immediate |
-| `bench/tests/tap.rs` | headless: fast back-to-back press+release (a tap), assert it isn't lost |
+| repo root | the whole SIL: egui UI + the cosim layer, one process |
+| `src/cosim/` | launch esp-emu, speak cosim (`wire.rs` codec, `session.rs` relay logic) |
+| `src/board.rs` | `board.json` parsing (switch→GPIO, claim mask) |
+| `vendor/niceview-lib/` | vendored niceview render lib (fonts, icons, framebuffer) |
+| `tests/smoke.rs` | headless press-after-boot round-trip (cosim → firmware → serial) |
+| `tests/idle_latency.rs` | headless: press onto an *idle* emulator, assert the event is near-immediate |
+| `tests/tap.rs` | headless: fast back-to-back press+release (a tap), assert it isn't lost |
 
 ## Notes / known gaps
 
@@ -142,7 +142,7 @@ cargo test --manifest-path bench/Cargo.toml -- --test-threads=1
   surfaced seconds later (10 s+, sometimes "never"). Holding the clock keeps the
   emulated frontier within ~one slice of wall-clock, so presses register in tens
   of ms. As the clock holder the bench *must* keep granting — if the pacer
-  stalls, the emulator freezes. (`bench/src/cosim/session.rs`: `pace_clock`.)
+  stalls, the emulator freezes. (`src/cosim/session.rs`: `pace_clock`.)
 - **Edge timestamp resolution (fast taps):** esp-emu only emits SIM/CLOCK
   heartbeats every ~50 ms of emulated time, so the latest heartbeat time is
   coarse. The bench stamps each GPIO edge at a *wall-extrapolated,
@@ -151,7 +151,7 @@ cargo test --manifest-path bench/Cargo.toml -- --test-threads=1
   non-zero-width pulse the firmware's falling-edge interrupt can see; stamping
   both at the coarse heartbeat time would collapse a tap to zero width and lose
   it. The egui bench also synthesizes a press+release on `clicked()`, for taps
-  too quick to be sampled as held on any frame. (`bench/src/cosim/session.rs`:
+  too quick to be sampled as held on any frame. (`src/cosim/session.rs`:
   `Inner::drive`.)
 - **Screen CS routing (phase 2):** the niceview toggles CS as a plain active-high
   GPIO, not the SPI peripheral's hardware CS. Whether `esp-emu`'s `spi_claim(cs)`
@@ -161,5 +161,5 @@ cargo test --manifest-path bench/Cargo.toml -- --test-threads=1
 ## Licensing
 
 `cosim/proto/esp_cosim.proto` is vendored from Espressif's `esp-emulator`
-(Apache-2.0) as the wire-format reference. `bench/vendor/niceview-lib/` and the
+(Apache-2.0) as the wire-format reference. `vendor/niceview-lib/` and the
 `VirtualDisplay` widget are vendored from the tk-pie project.

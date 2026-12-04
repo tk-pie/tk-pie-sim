@@ -27,9 +27,9 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 use eframe::egui;
 
-use tk_pie_bench::board::Board;
-use tk_pie_bench::cosim::session::resolve_esp_emu;
-use tk_pie_bench::cosim::{Config, EmuSession};
+use tk_pie_sim::board::Board;
+use tk_pie_sim::cosim::session::resolve_esp_emu;
+use tk_pie_sim::cosim::{Config, EmuSession};
 
 mod ui;
 mod virtual_display;
@@ -38,7 +38,7 @@ use virtual_display::VirtualDisplay;
 
 /// egui SIL bench: drives the real tk-pie firmware in esp-emu over cosim.
 #[derive(Parser, Debug)]
-#[command(name = "tk-pie-bench", version, about)]
+#[command(name = "tk-pie-sim", version, about)]
 struct Cli {
     /// Merged flash image to boot (raw or Intel HEX). NOT a raw cargo ELF —
     /// build it with `espflash save-image --merge` (see the README).
@@ -68,11 +68,8 @@ struct Cli {
 }
 
 fn repo_root() -> PathBuf {
-    // The bench crate lives at <repo>/bench; the SIL assets are one level up.
+    // The crate is the repo root; the SIL assets live alongside it.
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// True if the file begins with the ELF magic (`\x7fELF`) — i.e. a raw cargo ELF

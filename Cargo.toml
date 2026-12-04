@@ -1,15 +1,15 @@
 [package]
-name = "tk-pie-bench"
+name = "tk-pie-sim"
 version = "0.1.0"
 edition = "2021"
 description = "egui front-end for the tk-pie SIL: virtual keys + niceview VirtualDisplay, driving the real firmware in esp-emu directly over cosim."
 
 [lib]
-name = "tk_pie_bench"
+name = "tk_pie_sim"
 path = "src/lib.rs"
 
 [[bin]]
-name = "tk-pie-bench"
+name = "tk-pie-sim"
 path = "src/main.rs"
 
 [dependencies]

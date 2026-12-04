@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, Ui};
 
-use tk_pie_bench::cosim::EmuSession;
+use tk_pie_sim::cosim::EmuSession;
 
 pub fn show(ui: &mut Ui, session: Option<&EmuSession>) {
     ui.horizontal(|ui| {
