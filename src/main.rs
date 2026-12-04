@@ -35,7 +35,7 @@ use eframe::egui;
 
 use tk_pie_sim::board::Board;
 use tk_pie_sim::cosim::session::resolve_esp_emu;
-use tk_pie_sim::cosim::{Config, EmuSession};
+use tk_pie_sim::cosim::{EmuSession, HalfConfig};
 
 mod ui;
 mod virtual_display;
@@ -95,11 +95,18 @@ fn is_elf(path: &Path) -> bool {
     f.read_exact(&mut magic).is_ok() && magic == *b"\x7fELF"
 }
 
-/// Validate every dependency up front and build a session [`Config`] per
-/// requested half (one or both), or return a human-readable reason to exit on.
+/// The halves to run: left, right, or both.
+enum Config {
+    Left(HalfConfig),
+    Right(HalfConfig),
+    Both { left: HalfConfig, right: HalfConfig },
+}
+
+/// Validate every dependency up front and build a session [`Config`] for the
+/// requested halves (one or both), or return a human-readable reason to exit on.
 /// Run in `main` before the window opens, so a missing tool fails fast instead of
 /// surfacing as a soft label.
-fn preflight(cli: &Cli) -> Result<Vec<Config>, String> {
+fn preflight(cli: &Cli) -> Result<Config, String> {
     // esp-emu present (explicit path or discovery), resolved once and remembered
     // so every launch uses the very binary we checked.
     let esp_emu = resolve_esp_emu(cli.esp_emu.as_deref()).ok_or_else(|| match &cli.esp_emu {
@@ -108,31 +115,34 @@ fn preflight(cli: &Cli) -> Result<Vec<Config>, String> {
             .to_string(),
     })?;
 
-    if cli.firmware_left.is_none() && cli.firmware_right.is_none() {
-        return Err(
+    let build = |firmware: &Option<PathBuf>, board: &Option<PathBuf>, default_board: &str| {
+        firmware
+            .as_deref()
+            .map(|firmware| {
+                build_config(
+                    firmware,
+                    board.as_deref(),
+                    default_board,
+                    cli.chip.clone(),
+                    cli.grant_ms,
+                    esp_emu.clone(),
+                )
+            })
+            .transpose()
+    };
+    let left = build(&cli.firmware_left, &cli.board_left, "board.left.json")?;
+    let right = build(&cli.firmware_right, &cli.board_right, "board.right.json")?;
+    match (left, right) {
+        (Some(left), Some(right)) => Ok(Config::Both { left, right }),
+        (Some(left), None) => Ok(Config::Left(left)),
+        (None, Some(right)) => Ok(Config::Right(right)),
+        (None, None) => Err(
             "need at least one of --firmware-left / --firmware-right (see --help)".to_string(),
-        );
+        ),
     }
-
-    let mut configs = Vec::new();
-    for (firmware, board_override, default_board) in [
-        (&cli.firmware_left, &cli.board_left, "board.left.json"),
-        (&cli.firmware_right, &cli.board_right, "board.right.json"),
-    ] {
-        let Some(firmware) = firmware else { continue };
-        configs.push(build_config(
-            firmware,
-            board_override.as_deref(),
-            default_board,
-            cli.chip.clone(),
-            cli.grant_ms,
-            esp_emu.clone(),
-        )?);
-    }
-    Ok(configs)
 }
 
-/// Validate one half's firmware + board and build its [`Config`].
+/// Validate one half's firmware + board and build its [`HalfConfig`].
 fn build_config(
     firmware: &Path,
     board_override: Option<&Path>,
@@ -140,7 +150,7 @@ fn build_config(
     chip: Option<String>,
     grant_ms: f64,
     esp_emu: PathBuf,
-) -> Result<Config, String> {
+) -> Result<HalfConfig, String> {
     // firmware exists.
     if !firmware.is_file() {
         return Err(format!("no image at {}", firmware.display()));
@@ -163,7 +173,7 @@ fn build_config(
     let chip = chip.unwrap_or_else(|| board.chip.clone());
     let label = board.half.as_str().to_string();
 
-    Ok(Config {
+    Ok(HalfConfig {
         firmware: firmware.to_path_buf(),
         board,
         chip,
@@ -181,8 +191,8 @@ fn main() -> eframe::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let configs = match preflight(&cli) {
-        Ok(configs) => configs,
+    let config = match preflight(&cli) {
+        Ok(config) => config,
         Err(e) => {
             eprintln!("error: {e}");
             std::process::exit(1);
@@ -190,7 +200,11 @@ fn main() -> eframe::Result<()> {
     };
 
     // Widen the window so two columns fit; one half still uses it comfortably.
-    let width = if configs.len() > 1 { 1200.0 } else { 760.0 };
+    let width = if matches!(config, Config::Both { .. }) {
+        1200.0
+    } else {
+        760.0
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([width, 720.0]),
         ..Default::default()
@@ -198,7 +212,7 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "tk-pie-sim",
         options,
-        Box::new(move |cc| Ok(Box::new(BenchApp::new(cc, configs)))),
+        Box::new(move |cc| Ok(Box::new(BenchApp::new(cc, config)))),
     )
 }
 
@@ -209,7 +223,7 @@ fn main() -> eframe::Result<()> {
 struct HalfView {
     /// The validated config (from pre-flight); kept so "restart" can relaunch
     /// from the same settings.
-    config: Config,
+    config: HalfConfig,
     /// Half label (`"left"` / `"right"`), for the column heading and console.
     label: String,
     session: Option<EmuSession>,
@@ -227,7 +241,7 @@ struct HalfView {
 }
 
 impl HalfView {
-    fn new(config: Config) -> Self {
+    fn new(config: HalfConfig) -> Self {
         let label = config.label.clone();
         let mut view = HalfView {
             config,
@@ -287,7 +301,12 @@ struct BenchApp {
 }
 
 impl BenchApp {
-    fn new(_cc: &eframe::CreationContext<'_>, configs: Vec<Config>) -> Self {
+    fn new(_cc: &eframe::CreationContext<'_>, config: Config) -> Self {
+        let configs = match config {
+            Config::Left(left) => vec![left],
+            Config::Right(right) => vec![right],
+            Config::Both { left, right } => vec![left, right],
+        };
         BenchApp {
             halves: configs.into_iter().map(HalfView::new).collect(),
         }

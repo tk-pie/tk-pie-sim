@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use tk_pie_sim::board::Board;
 use tk_pie_sim::cosim::session::esp_emu_available;
-use tk_pie_sim::cosim::{Config, EmuSession};
+use tk_pie_sim::cosim::{EmuSession, HalfConfig};
 
 /// The SIL repo root (the crate directory).
 pub fn repo_root() -> PathBuf {
@@ -68,7 +68,7 @@ impl Harness {
             return None;
         }
         let board = Board::from_path(root.join(board_file)).expect("read board map");
-        let config = Config::new(firmware, board); // free cosim port, discover esp-emu
+        let config = HalfConfig::new(firmware, board); // free cosim port, discover esp-emu
         match EmuSession::start(config) {
             Ok(session) => Some(Harness { session }),
             Err(e) => {

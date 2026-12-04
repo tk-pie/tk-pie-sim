@@ -3,10 +3,9 @@
 //! encoded and decoded by hand with no protobuf library (pure `cargo`, no
 //! `protoc`/`prost`).
 //!
-//! Field numbers are those of `cosim/proto/esp_cosim.proto` (kept in the tree as
-//! the language-neutral wire reference) and match the validated Python
-//! `cosim/cosim_tcp/wire.py` this ports. A field at its default (0, false,
-//! empty) is normally absent on the wire, so decoders read one with a default.
+//! Field numbers are those of Espressif's esp-emu `esp_cosim.proto` (upstream,
+//! Apache-2.0; not vendored here). A field at its default (0, false, empty) is
+//! normally absent on the wire, so decoders read one with a default.
 //!
 //! The surface actually used is tiny: encode `register` (with `gpio_claim` +
 //! `time_claim`), `gpio_drive` and `time_grant`; decode `sim_time_ns`,

@@ -41,9 +41,9 @@ const MIN_EDGE_GAP_NS: u64 = 2_000_000;
 /// Max log lines retained for the UI (bounded, as the Python relay was).
 const MAX_LOG_LINES: usize = 2000;
 
-/// How to launch and drive the emulator.
+/// How to launch and drive one half's emulator.
 #[derive(Clone, Debug)]
-pub struct Config {
+pub struct HalfConfig {
     /// Merged flash image (e.g. `firmware/firmware-left.bin`).
     pub firmware: PathBuf,
     /// Parsed board map (switch → GPIO).
@@ -63,13 +63,13 @@ pub struct Config {
     pub grant_ms: f64,
 }
 
-impl Config {
+impl HalfConfig {
     /// A config with sensible defaults for the given firmware + board: discover
     /// esp-emu, free cosim port, 10 ms grant slice.
-    pub fn new(firmware: PathBuf, board: Board) -> Config {
+    pub fn new(firmware: PathBuf, board: Board) -> HalfConfig {
         let chip = board.chip.clone();
         let label = board.half.as_str().to_string();
-        Config {
+        HalfConfig {
             firmware,
             board,
             chip,
@@ -183,7 +183,7 @@ impl EmuSession {
     /// Spawn esp-emu with the real firmware and begin driving it over cosim.
     /// Returns once esp-emu has launched; the cosim connect/register happens on
     /// a background thread, so `shared.connected` reflects the live state.
-    pub fn start(config: Config) -> std::io::Result<EmuSession> {
+    pub fn start(config: HalfConfig) -> std::io::Result<EmuSession> {
         let switches: Vec<Switch> = config.board.switches.clone();
         let gpios = config.board.gpios();
         let niceview = config.board.niceview.clone();
@@ -533,7 +533,7 @@ pub fn find_esp_emu() -> PathBuf {
 /// `--esp-emu`/`ESP_EMU` path if given, else discovery via [`find_esp_emu`]
 /// (which already consults `ESP_EMU`, `PATH`, and `~/.local/bin`). Returns `None`
 /// when no such file exists, so a caller can treat that as "not installed". The
-/// resolved path is stored in [`Config::esp_emu_path`] so the pre-flight check
+/// resolved path is stored in [`HalfConfig::esp_emu_path`] so the pre-flight check
 /// and the actual launch agree on which binary to run.
 pub fn resolve_esp_emu(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = explicit {

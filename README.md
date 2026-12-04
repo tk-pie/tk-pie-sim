@@ -172,7 +172,6 @@ cargo test -- --test-threads=1
 | Path | What |
 |------|------|
 | `board.left.json` / `board.right.json` | switch→GPIO maps per half + niceview SPI pins (left mirrors `esp32/src/left.rs`; `board.right.json` currently mirrors left, as the esp32 `right` firmware doesn't differentiate its pins yet) |
-| `cosim/proto/esp_cosim.proto` | the language-neutral cosim wire schema (the Rust codec cites its field numbers); vendored from Espressif's esp-emulator, Apache-2.0 |
 | repo root | the whole SIL: egui UI + the cosim layer, one process |
 | `src/cosim/` | launch esp-emu, speak cosim (`wire.rs` codec, `session.rs` relay logic) |
 | `src/board.rs` | board map parsing (switch→GPIO, claim mask, half label) |

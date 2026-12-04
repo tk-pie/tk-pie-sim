@@ -17,7 +17,7 @@ pub mod niceview_decode;
 pub mod session;
 pub mod wire;
 
-pub use session::{Config, EmuSession};
+pub use session::{EmuSession, HalfConfig};
 
 /// State the session publishes for the UI (and tests). Same shape the old
 /// `cosim_client::Shared` had, so the UI barely changed.
