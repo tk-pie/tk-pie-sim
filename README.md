@@ -70,16 +70,6 @@ That `merged.bin` is what you hand the bench.
 cargo run --manifest-path bench/Cargo.toml -- --firmware /path/to/merged.bin
 ```
 
-> **Running as a different user (e.g. in a container)?** The GUI then runs under
-> a different user than the one owning your X display, so grant it access once on
-> the host:
->
-> ```sh
-> xhost +local:
-> ```
->
-> A native host run (as yourself) already owns the display and needs no `xhost`.
-
 `--firmware` is required. All other settings have defaults (and env fallbacks);
 see `cargo run --manifest-path bench/Cargo.toml -- --help`:
 
