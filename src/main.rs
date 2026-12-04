@@ -1,12 +1,11 @@
 //! tk-pie-sim bench: an egui front-end that drives the REAL esp32-c6 firmware
 //! running in esp-emu, over cosim, all in one process (no Python relay).
 //!
-//! v1 (keys now, screen later):
 //!   * Virtual-keys panel  -> press/release drive the mapped GPIO on the real
 //!     firmware (press-and-hold works, for mod-tap testing).
 //!   * Event-log panel     -> live firmware console (SwitchPress / events).
-//!   * niceview VirtualDisplay is shown as a placeholder; it will be fed by a
-//!     SPI observer once the firmware drives the screen (phase 2).
+//!   * niceview VirtualDisplay -> the 160x68 framebuffer reconstructed from the
+//!     firmware's SPI writes, observed over cosim.
 //!
 //! Configuration is passed as CLI arguments (see [`Cli`], `--help`). The merged
 //! flash image is required (`--firmware`); everything else has a default and an

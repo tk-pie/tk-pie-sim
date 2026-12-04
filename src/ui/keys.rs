@@ -47,7 +47,7 @@ pub fn show(ui: &mut Ui, session: Option<&EmuSession>, held: &mut Vec<bool>) {
     egui::Grid::new("keys_grid")
         .spacing([8.0, 8.0])
         .show(ui, |ui| {
-            // v1 layout is a single row of 6; this still works if coords grow.
+            // layout is currently a single row of 6; this still works if coords grow.
             let mut current_row = switches
                 .first()
                 .and_then(|s| s.coord.get(1).copied())

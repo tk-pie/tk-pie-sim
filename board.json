@@ -1,5 +1,5 @@
 {
-  "comment": "v1 board map for tk-pie esp32-c6 LEFT half, mirroring esp32/src/left.rs. Each switch is a direct GPIO read as active-low (internal pull-up; a press pulls it to ground). switch_index is the firmware's switch number (matches the SwitchPress serial event). coord is the layout grid cell used by the keys panel.",
+  "comment": "Board map for tk-pie esp32-c6 LEFT half, mirroring esp32/src/left.rs. Each switch is a direct GPIO read as active-low (internal pull-up; a press pulls it to ground). switch_index is the firmware's switch number (matches the SwitchPress serial event). coord is the layout grid cell used by the keys panel.",
   "chip": "esp32c6",
   "half": "left",
   "firmware_bin": "left",

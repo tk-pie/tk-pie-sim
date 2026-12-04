@@ -1,56 +1,41 @@
 # tk-pie-sim
 
 Software-in-the-loop (SIL) bench for the **Tk🥧** keyboard. It runs the **real
-esp32-c6 firmware image** — the exact `riscv32imac-unknown-none-elf` binary that
-ships to hardware — inside Espressif's open-source [`esp-emu`](https://github.com/espressif/esp-emulator)
-emulator, and lets you click virtual keys and watch the firmware react. No board
-required, and **no firmware source changes**: the image is built normally and
-merged with `espflash`.
+esp32-c6 `left` firmware image** — the exact binary shipped to hardware — inside
+Espressif's open-source [`esp-emu`](https://github.com/espressif/esp-emulator)
+emulator. Click virtual keys, watch the firmware react on the console, and see
+the niceview screen reconstructed live from the firmware's own SPI writes.
+Everything is **one `cargo`-only process** (no Python, no separate relay) and
+needs **no firmware source changes**.
 
-Everything is **one `cargo`-only process**: the egui bench spawns esp-emu and
-speaks the co-simulation protocol directly (no Python, no separate relay).
+## Architecture
 
-```
-  ┌────────────────────────────┐  --cosim-tcp (protobuf)   ┌──────────────────────────────┐
-  │ esp-emu --chip esp32c6      │ ◀──────────────────────▶ │ repo root (one egui process)  │
-  │   REAL tk-pie `left` image  │  GPIO drive (keypress)   │  • cosim/ : spawn esp-emu,     │
-  │   (espflash merge)          │  firmware console (stdout)│    register, pace clock, drive │
-  └────────────────────────────┘                           │  • virtual-keys panel          │
-                                                            │  • firmware console log        │
-                                                            │  • niceview VirtualDisplay     │
-                                                            └──────────────────────────────┘
+```mermaid
+flowchart LR
+  subgraph bench["tk-pie-sim — one egui process"]
+    ui["virtual keys · console log · niceview display"]
+    cosim["cosim: spawn · register · pace clock · drive GPIO · decode SPI"]
+    ui <--> cosim
+  end
+  subgraph emu["esp-emu --chip esp32c6"]
+    fw["REAL left image (espflash merged.bin)"]
+  end
+  cosim <-->|"cosim TCP (protobuf)"| fw
+  fw -->|"firmware console (stdout)"| cosim
 ```
 
 The firmware never knows it is emulated; the egui app never links the firmware.
 One cosim socket bridges them, inside the bench.
 
-## Status (v1)
+## Run
 
-Validated end-to-end:
+**Prerequisites:** a **tk-pie checkout** (to build the firmware image),
+`esp-emu`, `espflash`, the `riscv32imac-unknown-none-elf` Rust target, and the
+eframe GUI libs.
 
-- ✅ The real `left` image **boots and runs** in esp-emu (ROM → esp-idf 2nd-stage
-  bootloader from `esp-bootloader-esp-idf` → app).
-- ✅ A virtual keypress drives the mapped GPIO and the **real** firmware logs the
-  `SwitchPress` / key event (its async `wait_for_low` path, unchanged).
-- 🔜 **Screen is phase 2.** The niceview SPI driver currently lives in a
-  *separate* binary (`niceview/device` on `feature/niceview-support`), not in the
-  `left` keyboard image, so one image does not yet drive the screen. The
-  `VirtualDisplay` is wired and shows a blank screen until the first decoded
-  SPI frame; a cosim SPI observer feeds it once the firmware drives the panel.
-  See `board.json` →
-  `niceview_spi_todo` for the open CS-routing risk.
-
-## Prerequisites
-
-- A **tk-pie checkout** (for building the firmware image, see below).
-- `esp-emu`, `espflash`, the `riscv32imac-unknown-none-elf` Rust target, and the
-  eframe GUI libs.
-
-## Build the firmware image
-
-The bench boots the **real** firmware — a merged flash image, **not** a raw
-cargo ELF (esp-emu auto-detects raw-binary or Intel HEX; it rejects an ELF). You
-build the image yourself with two commands, in your tk-pie checkout:
+The bench boots a **merged flash image**, not a raw cargo ELF (esp-emu accepts
+raw-binary or Intel HEX and rejects an ELF). Build it yourself with two
+commands, in your tk-pie checkout:
 
 ```sh
 # 1. build the real `left` keyboard binary for the chip's target
@@ -62,12 +47,9 @@ espflash save-image --chip esp32c6 --merge --flash-size 4mb \
     target/riscv32imac-unknown-none-elf/release/left merged.bin
 ```
 
-That `merged.bin` is what you hand the bench.
-
-## Run
+Then hand that image to the bench (it spawns esp-emu + cosim):
 
 ```sh
-# launch the bench (it spawns esp-emu + cosim) with the merged image:
 cargo run -- --firmware /path/to/merged.bin
 ```
 
@@ -89,15 +71,57 @@ message **before** the window opens.
 
 Click and **hold** a key: the mapped GPIO is driven low for as long as you hold,
 so press-and-hold exercises mod-tap timing against the real keypress logic.
-Release to let go. The firmware console (with `[test] got event … Press/Release`)
-streams into the log panel.
+Release to let go. The firmware console streams into the log panel.
 
-### Just the emulator
+To boot the image without the bench and just watch the console (app logs are on
+USB-Serial/JTAG — without `--console usb-jtag` you only see the bootloader on
+UART0):
 
 ```sh
-# boot the image and watch the console (app log is on USB-Serial/JTAG):
 esp-emu --chip esp32c6 --console usb-jtag --firmware firmware/merged.bin
 ```
+
+## How it works
+
+The bench claims three things from esp-emu over cosim: the switch **GPIO pads**
+(to drive keypresses), the **clock** (`time_claim`, so it can pace emulated
+time), and the niceview **SPI chip-select** (`spi_claim` — CS is a plain
+active-high GPIO, see `board.json`'s `cs_note`, so the firmware's SPI transfers
+are delivered to the bench as an observer).
+
+```mermaid
+flowchart TB
+  subgraph session["EmuSession threads"]
+    pacer["pacer → clock grants"]
+    readloop["cosim read loop → sim-time + SPI frames"]
+    console["console → log lines"]
+  end
+  pacer --> shared
+  readloop --> shared
+  console --> shared
+  shared["Shared (screen · log · sim-time)"]
+  shared --> update["egui update → render"]
+  update -->|"press/release"| drive["Inner::drive → stamped gpio_drive"]
+  drive --> pads["switch GPIO pads"]
+```
+
+**Clock pacing.** The bench holds esp-emu's clock and grants emulated time in
+wall-paced `grant_ms` slices. Without this, esp-emu free-runs the emulated clock
+seconds *ahead* of wall-clock in bursts, so an injected keypress only surfaces
+seconds later. As the clock holder the bench *must* keep granting — if the pacer
+stalls, the emulator freezes. (`src/cosim/session.rs`: `pace_clock`.)
+
+**Edge stamping for fast taps.** esp-emu only emits clock heartbeats every ~50 ms
+of emulated time, so the latest heartbeat time is coarse. The bench stamps each
+GPIO edge at a *wall-extrapolated, strictly-increasing* emulated time
+(`now_estimate`), spacing consecutive edges by ≥ 2 ms (`MIN_EDGE_GAP_NS`), so a
+quick press+release is a real non-zero-width pulse the firmware's falling-edge
+interrupt can see; stamping both at the coarse heartbeat time would collapse a
+tap to zero width and lose it. (`src/cosim/session.rs`: `Inner::drive`.)
+
+**Screen.** The cosim read loop answers and collects the firmware's SPI
+transfers on the claimed CS and feeds them to `FrameAccumulator`, which
+reconstructs the 160×68 framebuffer that `VirtualDisplay` blits into the UI.
 
 ## Tests
 
@@ -109,8 +133,8 @@ cargo test
 ```
 
 Each integration test **skips** (prints a reason, still passes) if esp-emu or
-`firmware/merged.bin` is absent. They run a real emulator each, so prefer running
-them one at a time if the machine is loaded:
+`firmware/merged.bin` is absent. They run a real emulator each, so run them one
+at a time:
 
 ```sh
 cargo test -- --test-threads=1
@@ -120,8 +144,8 @@ cargo test -- --test-threads=1
 
 | Path | What |
 |------|------|
-| `board.json` | switch→GPIO map (mirrors `esp32/src/left.rs`); phase-2 niceview SPI notes |
-| `cosim/proto/esp_cosim.proto` | the language-neutral cosim wire schema (the Rust codec cites its field numbers) |
+| `board.json` | switch→GPIO map (mirrors `esp32/src/left.rs`) + niceview SPI pins |
+| `cosim/proto/esp_cosim.proto` | the language-neutral cosim wire schema (the Rust codec cites its field numbers); vendored from Espressif's esp-emulator, Apache-2.0 |
 | repo root | the whole SIL: egui UI + the cosim layer, one process |
 | `src/cosim/` | launch esp-emu, speak cosim (`wire.rs` codec, `session.rs` relay logic) |
 | `src/board.rs` | `board.json` parsing (switch→GPIO, claim mask) |
@@ -129,39 +153,4 @@ cargo test -- --test-threads=1
 | `tests/smoke.rs` | headless press-after-boot round-trip (cosim → firmware → serial) |
 | `tests/idle_latency.rs` | headless: press onto an *idle* emulator, assert the event is near-immediate |
 | `tests/tap.rs` | headless: fast back-to-back press+release (a tap), assert it isn't lost |
-
-## Notes / known gaps
-
-- **v1 keys only:** 6 direct-GPIO switches (the firmware's current left half).
-  The PCA9555 I²C expander and BLE-HID are follow-ons to develop *in* the sim.
-- **esp-emu console:** app logs are on USB-Serial/JTAG — always run with
-  `--console usb-jtag`, or you only see the bootloader (UART0).
-- **Clock pacing (keypress latency):** the bench holds the emulator's clock
-  (`time_claim`) and grants emulated time in small wall-paced slices
-  (`TK_PIE_GRANT_MS`, default 10). Without this, esp-emu free-runs the emulated
-  clock ~6–8 s *ahead* of wall-clock in bursts, so an injected keypress only
-  surfaced seconds later (10 s+, sometimes "never"). Holding the clock keeps the
-  emulated frontier within ~one slice of wall-clock, so presses register in tens
-  of ms. As the clock holder the bench *must* keep granting — if the pacer
-  stalls, the emulator freezes. (`src/cosim/session.rs`: `pace_clock`.)
-- **Edge timestamp resolution (fast taps):** esp-emu only emits SIM/CLOCK
-  heartbeats every ~50 ms of emulated time, so the latest heartbeat time is
-  coarse. The bench stamps each GPIO edge at a *wall-extrapolated,
-  strictly-increasing* emulated time (`now_estimate`), spacing consecutive edges
-  by ≥ 2 ms (`MIN_EDGE_GAP_NS`), so a quick press+release is a real
-  non-zero-width pulse the firmware's falling-edge interrupt can see; stamping
-  both at the coarse heartbeat time would collapse a tap to zero width and lose
-  it. The egui bench also synthesizes a press+release on `clicked()`, for taps
-  too quick to be sampled as held on any frame. (`src/cosim/session.rs`:
-  `Inner::drive`.)
-- **Screen CS routing (phase 2):** the niceview toggles CS as a plain active-high
-  GPIO, not the SPI peripheral's hardware CS. Whether `esp-emu`'s `spi_claim(cs)`
-  delivers those transfers to an observer device is **unverified** and must be
-  tested against the `niceview/device` image before the screen path is built.
-
-## Licensing
-
-`cosim/proto/esp_cosim.proto` is vendored from Espressif's `esp-emulator`
-(Apache-2.0) as the wire-format reference. The `VirtualDisplay` widget and the
-`Color`/dimension primitives in `src/niceview.rs` originate from the tk-pie
-project.
+| `tests/screen.rs` | headless: reconstruct the niceview framebuffer from the firmware's SPI writes |
