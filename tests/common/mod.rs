@@ -10,8 +10,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use tk_pie_sim::board::Board;
-use tk_pie_sim::cosim::session::esp_emu_available;
-use tk_pie_sim::cosim::{EmuSession, HalfConfig};
+use tk_pie_sim::config::HalfConfig;
+use tk_pie_sim::cosim::esp_emu::esp_emu_available;
+use tk_pie_sim::cosim::EmuSession;
 
 /// The SIL repo root (the crate directory).
 pub fn repo_root() -> PathBuf {

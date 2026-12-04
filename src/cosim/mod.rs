@@ -3,8 +3,11 @@
 //! vendored `cosim_tcp/` so the whole SIL runs in one `cargo`-only process.
 //!
 //! - [`wire`] — hand-rolled protobuf codec + TCP framing.
-//! - [`session`] — [`EmuSession`], the relay logic (spawn, register, pace the
-//!   clock, stamp edges).
+//! - [`session`] — [`EmuSession`], the relay logic (spawn, pace the clock, stamp
+//!   edges).
+//! - [`link`] — the socket: connect, register, read loop, clock pacer.
+//! - [`esp_emu`] — locating the esp-emu binary.
+//! - [`console`] — the bounded firmware console log and ANSI stripping.
 
 use std::collections::VecDeque;
 
@@ -13,11 +16,14 @@ use crate::niceview::{DISP_HEIGHT, DISP_WIDTH};
 
 use crate::board::Switch;
 
+mod console;
+pub mod esp_emu;
+mod link;
 pub mod niceview_decode;
 pub mod session;
 pub mod wire;
 
-pub use session::{EmuSession, HalfConfig};
+pub use session::EmuSession;
 
 /// State the session publishes for the UI (and tests). Same shape the old
 /// `cosim_client::Shared` had, so the UI barely changed.
