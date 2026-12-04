@@ -1,0 +1,19 @@
+{
+  "comment": "Board map for tk-pie esp32-c6 RIGHT half. The esp32 `right` binary is currently an unfinished copy of `left` (same GPIO pins, same niceview SPI pins), so this map mirrors board.left.json for now — drop in distinct pins the moment the firmware differentiates the right half. Each switch is a direct GPIO read as active-low (internal pull-up; a press pulls it to ground). switch_index is the firmware's switch number (matches the SwitchPress serial event). coord is the layout grid cell used by the keys panel.",
+  "chip": "esp32c6",
+  "half": "right",
+  "firmware_bin": "right",
+  "switches": [
+    { "switch_index": 0, "gpio": 19, "label": "S5",  "coord": [0, 0] },
+    { "switch_index": 1, "gpio": 20, "label": "S6",  "coord": [1, 0] },
+    { "switch_index": 2, "gpio": 9,  "label": "S11", "coord": [2, 0] },
+    { "switch_index": 3, "gpio": 18, "label": "S12", "coord": [3, 0] },
+    { "switch_index": 4, "gpio": 1,  "label": "S17", "coord": [4, 0] },
+    { "switch_index": 5, "gpio": 14, "label": "S18", "coord": [5, 0] }
+  ],
+  "niceview": {
+    "comment": "The 160x68 Sharp LCD, driven over SPI2. Mirrors the left half (the esp32 `right` firmware does not differentiate the display pins yet). The bench observes these SPI writes over cosim and reconstructs the framebuffer.",
+    "bus": "SPI2", "sck": 22, "mosi": 21, "cs": 23, "bit_order": "lsb_first",
+    "cs_note": "CS (GPIO23) is a plain active-high GPIO, not the SPI peripheral hardware CS, so the SpiClaim sets cs_active_high=true."
+  }
+}

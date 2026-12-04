@@ -1,12 +1,17 @@
 # tk-pie-sim
 
 Software-in-the-loop (SIL) bench for the **Tk🥧** keyboard. It runs the **real
-esp32-c6 `left` firmware image** — the exact binary shipped to hardware — inside
+esp32-c6 firmware image** — the exact binary shipped to hardware — inside
 Espressif's open-source [`esp-emu`](https://github.com/espressif/esp-emulator)
 emulator. Click virtual keys, watch the firmware react on the console, and see
 the niceview screen reconstructed live from the firmware's own SPI writes.
 Everything is **one `cargo`-only process** (no Python, no separate relay) and
 needs **no firmware source changes**.
+
+Run **either half or both at once** — left-only, right-only, or both halves side
+by side. The two esp32-c6 halves are fully independent in this image (no
+inter-half link), so "both" is simply two independent emulators, each with its
+own keys grid, screen, and console column.
 
 ## Architecture
 
@@ -18,7 +23,7 @@ flowchart LR
     ui <--> cosim
   end
   subgraph emu["esp-emu --chip esp32c6"]
-    fw["REAL left image (espflash merged.bin)"]
+    fw["REAL firmware image (espflash flash image)"]
   end
   cosim <-->|"cosim TCP (protobuf)"| fw
   fw -->|"firmware console (stdout)"| cosim
@@ -44,30 +49,46 @@ cargo build --release -p tk-pie-esp32 --bin left --target riscv32imac-unknown-no
 # 2. merge it into a single flash image (no ESP-IDF toolchain needed; the
 #    esp-bootloader-esp-idf crate provides the 2nd-stage bootloader)
 espflash save-image --chip esp32c6 --merge --flash-size 4mb \
-    target/riscv32imac-unknown-none-elf/release/left merged.bin
+    target/riscv32imac-unknown-none-elf/release/left firmware-left.bin
 ```
 
-Then hand that image to the bench (it spawns esp-emu + cosim):
+For the **right half**, build the `right` binary the same way (it is currently an
+unfinished copy of `left`, but the sim runs it as its own emulator):
 
 ```sh
-cargo run -- --firmware /path/to/merged.bin
+cargo build --release -p tk-pie-esp32 --bin right --target riscv32imac-unknown-none-elf
+espflash save-image --chip esp32c6 --merge --flash-size 4mb \
+    target/riscv32imac-unknown-none-elf/release/right firmware-right.bin
 ```
 
-`--firmware` is required. All other settings have defaults (and env fallbacks);
-see `cargo run -- --help`:
+Then hand the image(s) to the bench (it spawns esp-emu + cosim). Pass one
+firmware for a single full-width column, or both for two side-by-side columns:
+
+```sh
+# left only
+cargo run -- --firmware-left /path/to/firmware-left.bin
+
+# both halves at once
+cargo run -- --firmware-left /path/to/firmware-left.bin --firmware-right /path/to/firmware-right.bin
+```
+
+At least one of `--firmware-left` / `--firmware-right` is required; cosim ports
+are automatic (each emulator takes a free one). All other settings have defaults
+(and env fallbacks); see `cargo run -- --help`:
 
 | Flag | Env | Default |
 |------|-----|---------|
-| `--firmware`, `-f` | — | *(required)* merged flash image |
-| `--board` | `TK_PIE_BOARD` | `<repo>/board.json` |
-| `--chip` | `TK_PIE_CHIP` | board.json's `chip` |
+| `--firmware-left` | — | left merged flash image *(one of left/right required)* |
+| `--firmware-right` | — | right merged flash image *(one of left/right required)* |
+| `--board-left` | `TK_PIE_BOARD_LEFT` | `<repo>/board.left.json` |
+| `--board-right` | `TK_PIE_BOARD_RIGHT` | `<repo>/board.right.json` |
+| `--chip` | `TK_PIE_CHIP` | board map's `chip` |
 | `--grant-ms` | `TK_PIE_GRANT_MS` | `10` |
-| `--cosim-port` | `TK_PIE_COSIM_PORT` | `0` (free port) |
 | `--esp-emu` | `ESP_EMU` | PATH / `~/.local/bin` |
 
-The bench validates its dependencies up front: a missing esp-emu, a
-missing/ELF firmware, or an unreadable board.json exits non-zero with a clear
-message **before** the window opens.
+The bench validates its dependencies up front: no firmware flag, a missing
+esp-emu, or a missing/ELF firmware or unreadable board map exits non-zero with a
+clear message **before** the window opens.
 
 Click and **hold** a key: the mapped GPIO is driven low for as long as you hold,
 so press-and-hold exercises mod-tap timing against the real keypress logic.
@@ -78,15 +99,19 @@ USB-Serial/JTAG — without `--console usb-jtag` you only see the bootloader on
 UART0):
 
 ```sh
-esp-emu --chip esp32c6 --console usb-jtag --firmware firmware/merged.bin
+esp-emu --chip esp32c6 --console usb-jtag --firmware firmware/firmware-left.bin
 ```
 
 ## How it works
 
+When both halves run, each is a wholly independent emulator + cosim session with
+its own free port and its own column — there is no inter-half link in this
+image, so the per-half architecture below is just the single-session one, twice.
+
 The bench claims three things from esp-emu over cosim: the switch **GPIO pads**
 (to drive keypresses), the **clock** (`time_claim`, so it can pace emulated
 time), and the niceview **SPI chip-select** (`spi_claim` — CS is a plain
-active-high GPIO, see `board.json`'s `cs_note`, so the firmware's SPI transfers
+active-high GPIO, see the board map's `cs_note`, so the firmware's SPI transfers
 are delivered to the bench as an observer).
 
 ```mermaid
@@ -133,8 +158,10 @@ cargo test
 ```
 
 Each integration test **skips** (prints a reason, still passes) if esp-emu or
-`firmware/merged.bin` is absent. They run a real emulator each, so run them one
-at a time:
+its firmware image is absent. The left tests default to `firmware/firmware-left.bin`;
+the right smoke test needs a right image (`firmware/firmware-right.bin`, or
+`TK_PIE_FIRMWARE_RIGHT`) and skips cleanly without one. They run a real emulator
+each, so run them one at a time:
 
 ```sh
 cargo test -- --test-threads=1
@@ -144,13 +171,14 @@ cargo test -- --test-threads=1
 
 | Path | What |
 |------|------|
-| `board.json` | switch→GPIO map (mirrors `esp32/src/left.rs`) + niceview SPI pins |
+| `board.left.json` / `board.right.json` | switch→GPIO maps per half + niceview SPI pins (left mirrors `esp32/src/left.rs`; `board.right.json` currently mirrors left, as the esp32 `right` firmware doesn't differentiate its pins yet) |
 | `cosim/proto/esp_cosim.proto` | the language-neutral cosim wire schema (the Rust codec cites its field numbers); vendored from Espressif's esp-emulator, Apache-2.0 |
 | repo root | the whole SIL: egui UI + the cosim layer, one process |
 | `src/cosim/` | launch esp-emu, speak cosim (`wire.rs` codec, `session.rs` relay logic) |
-| `src/board.rs` | `board.json` parsing (switch→GPIO, claim mask) |
+| `src/board.rs` | board map parsing (switch→GPIO, claim mask, half label) |
 | `src/niceview.rs` | shared `Color` type + display dimensions (kept identical to the firmware's `niceview-lib`; the firmware does all rendering) |
-| `tests/smoke.rs` | headless press-after-boot round-trip (cosim → firmware → serial) |
+| `tests/smoke.rs` | headless press-after-boot round-trip (cosim → firmware → serial), left half |
+| `tests/smoke_right.rs` | the same round-trip for the right half (skips without a right image) |
 | `tests/idle_latency.rs` | headless: press onto an *idle* emulator, assert the event is near-immediate |
 | `tests/tap.rs` | headless: fast back-to-back press+release (a tap), assert it isn't lost |
 | `tests/screen.rs` | headless: reconstruct the niceview framebuffer from the firmware's SPI writes |

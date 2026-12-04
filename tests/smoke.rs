@@ -4,7 +4,7 @@
 //! and asserts the firmware emits the matching Press and Release events on its
 //! console. Ported from the deleted `tests/smoke_test.py`.
 //!
-//! Skips (prints a reason, passes) when esp-emu or firmware/merged.bin is absent.
+//! Skips (prints a reason, passes) when esp-emu or firmware/firmware-left.bin is absent.
 
 mod common;
 

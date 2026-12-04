@@ -1,7 +1,7 @@
 //! Shared harness for the SIL integration tests: build a headless `EmuSession`
-//! from the environment + `board.json`, and expose press/release plus serial
+//! from the environment + `board.left.json`, and expose press/release plus serial
 //! waiting. Each test early-returns (printing "skipped") via [`Harness::start`]
-//! returning `None` when esp-emu or `firmware/merged.bin` is absent, mirroring
+//! returning `None` when esp-emu or `firmware/firmware-left.bin` is absent, mirroring
 //! the guards the ported Python tests had.
 
 #![allow(dead_code)]
@@ -32,15 +32,30 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Start a headless session, or `None` (test should print "skipped") if the
-    /// prerequisites are missing.
+    /// Start the **left** half, or `None` (test should print "skipped") if the
+    /// prerequisites are missing. A thin wrapper over [`Harness::start_half`]
+    /// with the left defaults, so the existing left tests are unchanged.
     pub fn start() -> Option<Harness> {
+        Self::start_half(
+            "board.left.json",
+            "firmware/firmware-left.bin",
+            "TK_PIE_FIRMWARE",
+        )
+    }
+
+    /// Start a headless session for one half from the given board map and a
+    /// default firmware image, or `None` (test should print "skipped") if the
+    /// prerequisites are missing. `firmware_env` names the env var that overrides
+    /// the default image (e.g. `TK_PIE_FIRMWARE` / `TK_PIE_FIRMWARE_RIGHT`).
+    pub fn start_half(
+        board_file: &str,
+        firmware_default: &str,
+        firmware_env: &str,
+    ) -> Option<Harness> {
         let root = repo_root();
-        // Default to firmware/merged.bin; TK_PIE_FIRMWARE overrides it (e.g. to
-        // point at a niceview-enabled image for the screen test).
-        let firmware = std::env::var_os("TK_PIE_FIRMWARE")
+        let firmware = std::env::var_os(firmware_env)
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("firmware/merged.bin"));
+            .unwrap_or_else(|| root.join(firmware_default));
         if !esp_emu_available() {
             eprintln!("skipped: esp-emu not found (set ESP_EMU or install to ~/.local/bin)");
             return None;
@@ -52,7 +67,7 @@ impl Harness {
             );
             return None;
         }
-        let board = Board::from_path(root.join("board.json")).expect("read board.json");
+        let board = Board::from_path(root.join(board_file)).expect("read board map");
         let config = Config::new(firmware, board); // free cosim port, discover esp-emu
         match EmuSession::start(config) {
             Ok(session) => Some(Harness { session }),

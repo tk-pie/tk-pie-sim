@@ -5,9 +5,11 @@ use eframe::egui::{self, Color32, Ui};
 
 use tk_pie_sim::cosim::EmuSession;
 
-pub fn show(ui: &mut Ui, session: Option<&EmuSession>) {
+/// Render the firmware console for one half. `label` names the half ("left" /
+/// "right") so the heading and the scroll-area id are distinct per column.
+pub fn show(ui: &mut Ui, session: Option<&EmuSession>, label: &str) {
     ui.horizontal(|ui| {
-        ui.heading("firmware console");
+        ui.heading(format!("{label} console"));
         ui.add_space(8.0);
         ui.weak("esp-println over USB-Serial/JTAG");
     });
@@ -23,6 +25,7 @@ pub fn show(ui: &mut Ui, session: Option<&EmuSession>) {
     };
 
     egui::ScrollArea::vertical()
+        .id_salt(label)
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {

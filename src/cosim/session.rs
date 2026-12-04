@@ -44,12 +44,15 @@ const MAX_LOG_LINES: usize = 2000;
 /// How to launch and drive the emulator.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Merged flash image (e.g. `firmware/merged.bin`).
+    /// Merged flash image (e.g. `firmware/firmware-left.bin`).
     pub firmware: PathBuf,
     /// Parsed board map (switch → GPIO).
     pub board: Board,
     /// Target chip (e.g. `esp32c6`).
     pub chip: String,
+    /// Half label (`"left"` / `"right"`), for the cosim register name and the
+    /// echoed console prefix so two emulators are distinguishable.
+    pub label: String,
     /// Explicit esp-emu binary; `None` discovers it (see [`find_esp_emu`]).
     pub esp_emu_path: Option<PathBuf>,
     /// Cosim TCP port; `0` picks a free one (avoids clashes across parallel
@@ -65,10 +68,12 @@ impl Config {
     /// esp-emu, free cosim port, 10 ms grant slice.
     pub fn new(firmware: PathBuf, board: Board) -> Config {
         let chip = board.chip.clone();
+        let label = board.half.as_str().to_string();
         Config {
             firmware,
             board,
             chip,
+            label,
             esp_emu_path: None,
             cosim_port: 0,
             grant_ms: 10.0,
@@ -99,6 +104,8 @@ struct Inner {
     stop: AtomicBool,
     gpios: Vec<u32>,
     grant_ms: f64,
+    /// Half label (`"left"` / `"right"`), for the cosim register name.
+    label: String,
     /// The niceview display's SPI wiring, if the board has a screen. When set,
     /// the session claims the display's chip-select and reconstructs its
     /// framebuffer from the firmware's SPI writes.
@@ -180,6 +187,7 @@ impl EmuSession {
         let switches: Vec<Switch> = config.board.switches.clone();
         let gpios = config.board.gpios();
         let niceview = config.board.niceview.clone();
+        let label = config.label.clone();
 
         // A free port if the caller did not pin one.
         let port = if config.cosim_port != 0 {
@@ -232,6 +240,7 @@ impl EmuSession {
             stop: AtomicBool::new(false),
             gpios,
             grant_ms: config.grant_ms,
+            label: label.clone(),
             niceview,
         });
 
@@ -242,12 +251,13 @@ impl EmuSession {
         if let Some(out) = child.stdout.take() {
             let shared = shared.clone();
             let inner_c = inner.clone();
+            let label = label.clone();
             threads.push(thread::spawn(move || {
                 let reader = BufReader::new(out);
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
                     let line = strip_ansi(&line);
-                    println!("{line}");
+                    println!("[{label}] {line}");
                     push_log(&shared, line);
                 }
                 // esp-emu's console closed: it has left.
@@ -258,12 +268,13 @@ impl EmuSession {
         }
         if let Some(err) = child.stderr.take() {
             let shared = shared.clone();
+            let label = label.clone();
             threads.push(thread::spawn(move || {
                 let reader = BufReader::new(err);
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
                     let line = strip_ansi(&line);
-                    eprintln!("{line}");
+                    eprintln!("[{label}] {line}");
                     push_log(&shared, line);
                 }
             }));
@@ -361,7 +372,8 @@ fn run_cosim(inner: Arc<Inner>, shared: Arc<Mutex<Shared>>, port: u16) {
             nv.mosi
         );
     }
-    if let Err(e) = inner.send(&wire::register("tk-pie-sim keys", &claims)) {
+    let register_name = format!("tk-pie-sim keys {}", inner.label);
+    if let Err(e) = inner.send(&wire::register(&register_name, &claims)) {
         set_error(&shared, &format!("register send failed: {e}"));
         return;
     }

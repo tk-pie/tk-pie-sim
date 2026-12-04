@@ -5,7 +5,7 @@
 //! Skips (prints a reason, passes) when esp-emu or the firmware image is absent,
 //! like the other integration tests. It *also* skips when the booted firmware is
 //! a keys-only build that never drives the display: point `TK_PIE_FIRMWARE` at a
-//! niceview-enabled merged image (the bench's default `firmware/merged.bin` may
+//! niceview-enabled merged image (the bench's default `firmware/firmware-left.bin` may
 //! be keys-only) to exercise the real decode.
 
 mod common;
@@ -33,7 +33,7 @@ fn niceview_frame_arrives_after_boot() {
         eprintln!(
             "skipped: no niceview frame decoded — the firmware image drives no \
              display (keys-only?). Set TK_PIE_FIRMWARE to a niceview-enabled \
-             merged.bin to exercise the SPI decode."
+             firmware-left.bin to exercise the SPI decode."
         );
     }
 }

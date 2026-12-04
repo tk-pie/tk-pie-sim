@@ -10,6 +10,29 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+/// Which half of the split keyboard a board map describes. The two esp32-c6
+/// halves are fully independent in the sim (no inter-half link in this image),
+/// so this is just a label: it names the column, prefixes the console, and
+/// distinguishes the two cosim registrations.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Half {
+    #[default]
+    Left,
+    Right,
+}
+
+impl Half {
+    /// Short lowercase label (`"left"` / `"right"`), for headings, the console
+    /// prefix, and the cosim register name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Half::Left => "left",
+            Half::Right => "right",
+        }
+    }
+}
+
 /// One keyboard switch: a GPIO read as active-low.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Switch {
@@ -43,6 +66,9 @@ pub struct Niceview {
 pub struct Board {
     #[serde(default = "default_chip")]
     pub chip: String,
+    /// Which half this map describes (defaults to `left` for back-compat).
+    #[serde(default)]
+    pub half: Half,
     pub switches: Vec<Switch>,
     /// The niceview display's SPI wiring, if the board has a screen.
     #[serde(default)]
