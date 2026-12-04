@@ -46,12 +46,9 @@ pub struct Switch {
 
 /// The niceview display's SPI wiring, from `board.json`'s `niceview` block.
 /// Optional: a board without a screen simply omits it (keys-only). Extra keys
-/// in the block (`comment`, `bit_order`, `cs_note`, …) are ignored.
+/// in the block (`bit_order`, …) are ignored.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Niceview {
-    /// SPI bus name, for the record (e.g. `"SPI2"`). Not used for routing.
-    #[serde(default)]
-    pub bus: String,
     /// Clock pad (SCK).
     pub sck: u32,
     /// Data-out pad (MOSI).
@@ -60,8 +57,7 @@ pub struct Niceview {
     pub cs: u32,
 }
 
-/// The parsed `board.json`. Unknown fields (the free-form `comment`, …) are
-/// ignored.
+/// The parsed `board.json`. Unknown fields are ignored.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Board {
     #[serde(default = "default_chip")]
@@ -90,10 +86,5 @@ impl Board {
     /// The GPIO numbers of every switch.
     pub fn gpios(&self) -> Vec<u32> {
         self.switches.iter().map(|s| s.gpio).collect()
-    }
-
-    /// The `drive_pins` bitmask to claim: `1 << gpio` OR-ed over every switch.
-    pub fn claim_mask(&self) -> u64 {
-        self.switches.iter().fold(0u64, |m, s| m | (1u64 << s.gpio))
     }
 }

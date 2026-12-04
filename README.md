@@ -111,7 +111,7 @@ image, so the per-half architecture below is just the single-session one, twice.
 The bench claims three things from esp-emu over cosim: the switch **GPIO pads**
 (to drive keypresses), the **clock** (`time_claim`, so it can pace emulated
 time), and the niceview **SPI chip-select** (`spi_claim` — CS is a plain
-active-high GPIO, see the board map's `cs_note`, so the firmware's SPI transfers
+active-high GPIO, so the bench claims it with `cs_active_high` set and the firmware's SPI transfers
 are delivered to the bench as an observer).
 
 ```mermaid
