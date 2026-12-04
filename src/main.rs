@@ -193,11 +193,11 @@ impl BenchApp {
     /// reportable here.
     fn start_emulator(&mut self) {
         self.session = None;
-        // Reset the screen to the placeholder until the fresh session decodes
-        // the firmware's first frame.
+        // Blank the screen until the fresh session decodes the firmware's first
+        // frame, so a restart doesn't keep showing the previous session's frame.
         self.last_screen_seq = 0;
         self.screen_live = false;
-        self.draw_placeholder_screen();
+        self.display = VirtualDisplay::new();
         match EmuSession::start(self.config.clone()) {
             Ok(s) => {
                 self.session = Some(s);
@@ -208,20 +208,6 @@ impl BenchApp {
                 self.startup_error = Some(format!("failed to launch esp-emu: {e}"));
             }
         }
-    }
-
-    /// Initial screen content, shown until the cosim SPI observer decodes the
-    /// firmware's first real frame. Mirrors what the niceview POC draws.
-    fn draw_placeholder_screen(&mut self) {
-        use niceview_lib::{Icon, KeyboardDisplay, TextVariant};
-        self.display.fill_white_pixels();
-        self.display.draw_text("TK-Pie", 2, 20, TextVariant::LargeBold);
-        self.display
-            .draw_text("SIL bench - keys live", 4, 30, TextVariant::Regular);
-        self.display
-            .draw_text("waiting for SPI...", 4, 40, TextVariant::Regular);
-        self.display.draw_icon(Icon::BluetoothDisconnected, 140, 24);
-        self.display.draw_icon(Icon::BatteryFull, 70, 52);
     }
 }
 

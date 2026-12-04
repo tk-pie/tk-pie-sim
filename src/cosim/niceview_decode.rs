@@ -20,8 +20,8 @@
 //! The LSB-first SPI setting is the on-wire *bit* order and does not change the
 //! byte values esp-emu reports in `tx`, so the bytes are decoded as-is.
 
-use niceview_lib::color::Color;
-use niceview_lib::{DISP_HEIGHT, DISP_WIDTH};
+use crate::niceview::Color;
+use crate::niceview::{DISP_HEIGHT, DISP_WIDTH};
 
 /// WRITE command byte: a full frame follows.
 const CMD_WRITE: u8 = 0x01;

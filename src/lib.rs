@@ -7,3 +7,4 @@
 
 pub mod board;
 pub mod cosim;
+pub mod niceview;

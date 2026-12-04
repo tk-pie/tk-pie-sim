@@ -35,8 +35,9 @@ Validated end-to-end:
 - 🔜 **Screen is phase 2.** The niceview SPI driver currently lives in a
   *separate* binary (`niceview/device` on `feature/niceview-support`), not in the
   `left` keyboard image, so one image does not yet drive the screen. The
-  `VirtualDisplay` is wired and shows a placeholder; a cosim SPI observer will
-  feed it once the firmware drives the panel. See `board.json` →
+  `VirtualDisplay` is wired and shows a blank screen until the first decoded
+  SPI frame; a cosim SPI observer feeds it once the firmware drives the panel.
+  See `board.json` →
   `niceview_spi_todo` for the open CS-routing risk.
 
 ## Prerequisites
@@ -124,7 +125,7 @@ cargo test -- --test-threads=1
 | repo root | the whole SIL: egui UI + the cosim layer, one process |
 | `src/cosim/` | launch esp-emu, speak cosim (`wire.rs` codec, `session.rs` relay logic) |
 | `src/board.rs` | `board.json` parsing (switch→GPIO, claim mask) |
-| `vendor/niceview-lib/` | vendored niceview render lib (fonts, icons, framebuffer) |
+| `src/niceview.rs` | shared `Color` type + display dimensions (kept identical to the firmware's `niceview-lib`; the firmware does all rendering) |
 | `tests/smoke.rs` | headless press-after-boot round-trip (cosim → firmware → serial) |
 | `tests/idle_latency.rs` | headless: press onto an *idle* emulator, assert the event is near-immediate |
 | `tests/tap.rs` | headless: fast back-to-back press+release (a tap), assert it isn't lost |
@@ -161,5 +162,6 @@ cargo test -- --test-threads=1
 ## Licensing
 
 `cosim/proto/esp_cosim.proto` is vendored from Espressif's `esp-emulator`
-(Apache-2.0) as the wire-format reference. `vendor/niceview-lib/` and the
-`VirtualDisplay` widget are vendored from the tk-pie project.
+(Apache-2.0) as the wire-format reference. The `VirtualDisplay` widget and the
+`Color`/dimension primitives in `src/niceview.rs` originate from the tk-pie
+project.

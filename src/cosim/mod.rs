@@ -8,8 +8,8 @@
 
 use std::collections::VecDeque;
 
-use niceview_lib::color::Color;
-use niceview_lib::{DISP_HEIGHT, DISP_WIDTH};
+use crate::niceview::Color;
+use crate::niceview::{DISP_HEIGHT, DISP_WIDTH};
 
 use crate::board::Switch;
 

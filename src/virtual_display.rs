@@ -1,11 +1,10 @@
 //! Reused niceview `VirtualDisplay` egui widget (vendored from tk-pie
 //! niceview/testing). Renders the 160x68 monochrome framebuffer as scaled
-//! rectangles in the niceview green. In the bench it is driven by
-//! `KeyboardDisplay::draw_pixel` calls -- today from a static placeholder,
-//! later from a cosim SPI observer decoding the real firmware's frames.
+//! rectangles in the niceview green. In the bench it is fed solely by
+//! `set_frame` from the cosim SPI observer decoding the real firmware's frames.
 
 use eframe::egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
-use niceview_lib::{color::Color, KeyboardDisplay, DISP_HEIGHT, DISP_WIDTH};
+use tk_pie_sim::niceview::{Color, DISP_HEIGHT, DISP_WIDTH};
 
 // How many actual pixels each virtual pixel should be.
 const SCALE: usize = 4;
@@ -24,19 +23,9 @@ impl VirtualDisplay {
     }
 
     /// Overwrite the whole framebuffer with a decoded frame (from the cosim SPI
-    /// observer), complementing the per-pixel `KeyboardDisplay` path used by the
-    /// static placeholder.
+    /// observer).
     pub fn set_frame(&mut self, frame: &[[Color; DISP_WIDTH]; DISP_HEIGHT]) {
         self.pixels = *frame;
-    }
-
-    /// Inherent helper so callers don't go through the trait's `fill_white`.
-    pub fn fill_white_pixels(&mut self) {
-        for row in &mut self.pixels {
-            for p in row.iter_mut() {
-                *p = Color::White;
-            }
-        }
     }
 
     /// Paint the framebuffer into the given egui `Ui`.
@@ -69,24 +58,4 @@ fn convert_color(color: &Color) -> Color32 {
         Color::Black => BLACK_COLOR,
         Color::White => WHITE_COLOR,
     }
-}
-
-impl KeyboardDisplay for VirtualDisplay {
-    async fn clear_display(&mut self) {
-        self.fill_white_pixels();
-    }
-
-    async fn flush(&mut self) {}
-
-    fn fill_white(&mut self) {
-        self.fill_white_pixels();
-    }
-
-    fn draw_pixel(&mut self, x: usize, y: usize, color: Color) {
-        if y < DISP_HEIGHT && x < DISP_WIDTH {
-            self.pixels[y][x] = color;
-        }
-    }
-
-    async fn write(&mut self, _data: &[u8]) {}
 }
