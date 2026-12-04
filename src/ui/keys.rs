@@ -9,7 +9,7 @@ use tk_pie_sim::cosim::EmuSession;
 
 const KEY_SIZE: f32 = 64.0;
 
-pub fn show(ui: &mut Ui, session: Option<&EmuSession>, held: &mut Vec<bool>) {
+pub fn show(ui: &mut Ui, session: Option<&EmuSession>, held: &mut Vec<bool>, label: &str) {
     ui.horizontal(|ui| {
         ui.heading("keys");
         ui.add_space(8.0);
@@ -44,7 +44,7 @@ pub fn show(ui: &mut Ui, session: Option<&EmuSession>, held: &mut Vec<bool>) {
         .max()
         .unwrap_or(0);
 
-    egui::Grid::new("keys_grid")
+    egui::Grid::new(("keys_grid", label))
         .spacing([8.0, 8.0])
         .show(ui, |ui| {
             // layout is currently a single row of 6; this still works if coords grow.

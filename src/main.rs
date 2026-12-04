@@ -348,7 +348,7 @@ impl eframe::App for BenchApp {
                     let session = half.session.as_ref();
                     ui::screen::show(col, &half.display, half.screen_live);
                     col.separator();
-                    ui::keys::show(col, session, &mut half.held);
+                    ui::keys::show(col, session, &mut half.held, &half.label);
                     col.separator();
                     ui::log::show(col, session, &half.label);
                 }
