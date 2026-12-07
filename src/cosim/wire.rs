@@ -227,6 +227,34 @@ pub fn bus_reply(correlation_id: u64, data: &[u8]) -> Vec<u8> {
     ld(8, &r) // EmulatorMessage.bus_reply = 8
 }
 
+/// A `Claim` with an `I2cClaim` (`Claim.i2c` = field 2): "I am the I2C device at
+/// `addr` on this bus." `addr` is the 7-bit address, unshifted. `scl`/`sda` name
+/// the bus pins (both present); the emulator routes a transaction to the
+/// claimant of its address.
+///
+/// `I2cClaim` fields: `addr` = 1, `scl_pin` = 2, `sda_pin` = 3.
+pub fn i2c_claim(addr: u8, scl: u32, sda: u32) -> Vec<u8> {
+    let mut c = field(1, addr as u64); // I2cClaim.addr = 1
+    c.extend_from_slice(&field(2, scl as u64)); // scl_pin = 2
+    c.extend_from_slice(&field(3, sda as u64)); // sda_pin = 3
+    ld(2, &c) // Claim.i2c = 2
+}
+
+/// An `EmulatorMessage.bus_reply` (field 8) answering an I2C `BusRequest`:
+/// `correlation_id` = 1 (echoed), `ack` = 2 (true — we are present), `data` = 3
+/// (the read bytes, omitted when empty, e.g. a write or a probe), `op` = 4 =
+/// `BUS_OP_I2C` (1). Fewer bytes than `read_len` are padded with 0xFF by the
+/// emulator.
+pub fn bus_reply_i2c(correlation_id: u64, data: &[u8]) -> Vec<u8> {
+    let mut r = field(1, correlation_id); // BusReply.correlation_id = 1
+    r.extend_from_slice(&field(2, 1)); // ack = 2 (true)
+    if !data.is_empty() {
+        r.extend_from_slice(&ld(3, data)); // data = 3
+    }
+    r.extend_from_slice(&field(4, 1)); // op = 4 = BUS_OP_I2C
+    ld(8, &r) // EmulatorMessage.bus_reply = 8
+}
+
 // ---------------------------------------------------------------- decoders
 
 /// `EmulatorMessage.sim_time_ns` (field 1) of an already-decoded frame.
@@ -266,6 +294,41 @@ pub fn bus_request(msg: &BTreeMap<u32, Val>) -> Option<SpiTransfer> {
         correlation_id: req.get(&1).map(|v| v.as_varint()).unwrap_or(0),
         tx: spi.get(&3).map(|v| v.as_bytes().to_vec()).unwrap_or_default(),
         rx_len: spi.get(&4).map(|v| v.as_varint()).unwrap_or(0) as u32,
+    })
+}
+
+/// An I2C transaction the guest issued, decoded from a `BusRequest`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct I2cTransaction {
+    /// Echo this in the [`bus_reply_i2c`].
+    pub correlation_id: u64,
+    /// IDF `i2c_port_t`: 0, or 1 where the chip has two.
+    pub bus: u32,
+    /// 7-bit address, unshifted.
+    pub addr: u8,
+    /// Every byte the master clocked out (command byte then any data).
+    pub write: Vec<u8>,
+    /// Bytes the master expects back; 0 = write-only.
+    pub read_len: u32,
+    /// A continuation of a split read: resume from the current pointer, no write.
+    pub continues: bool,
+}
+
+/// The I2C transaction of a frame's `BusRequest`, else `None`. The request is
+/// `EmulatorMessage.bus_request` (field 7); inside, `BusRequest.correlation_id`
+/// = 1 and `BusRequest.op.i2c` = 2 (an `I2cTransaction`, with `bus` = 1,
+/// `addr` = 2, `write` = 3, `read_len` = 4, `continues` = 5). An SPI request
+/// (no `i2c` sub-field) yields `None`.
+pub fn i2c_request(msg: &BTreeMap<u32, Val>) -> Option<I2cTransaction> {
+    let req = decode(msg.get(&7)?.as_bytes());
+    let i2c = decode(req.get(&2)?.as_bytes()); // BusRequest.op.i2c = 2
+    Some(I2cTransaction {
+        correlation_id: req.get(&1).map(|v| v.as_varint()).unwrap_or(0),
+        bus: i2c.get(&1).map(|v| v.as_varint()).unwrap_or(0) as u32,
+        addr: i2c.get(&2).map(|v| v.as_varint()).unwrap_or(0) as u8,
+        write: i2c.get(&3).map(|v| v.as_bytes().to_vec()).unwrap_or_default(),
+        read_len: i2c.get(&4).map(|v| v.as_varint()).unwrap_or(0) as u32,
+        continues: i2c.get(&5).map(|v| v.as_varint()).unwrap_or(0) != 0,
     })
 }
 
@@ -431,6 +494,68 @@ mod tests {
         let m = decode(&bus_reply(1, &[]));
         let r = decode(m.get(&8).unwrap().as_bytes());
         assert!(r.get(&3).is_none());
+    }
+
+    #[test]
+    fn i2c_claim_shape() {
+        let m = decode(&i2c_claim(0x20, 7, 6));
+        let c = decode(m.get(&2).unwrap().as_bytes()); // Claim.i2c = 2
+        assert_eq!(c.get(&1).unwrap().as_varint(), 0x20); // addr
+        assert_eq!(c.get(&2).unwrap().as_varint(), 7); // scl_pin
+        assert_eq!(c.get(&3).unwrap().as_varint(), 6); // sda_pin
+    }
+
+    #[test]
+    fn i2c_request_decodes() {
+        // bus_request(7){ correlation_id(1)=5, i2c(2){ bus(1)=0, addr(2)=0x20,
+        //                 write(3)=[0x00], read_len(4)=2, continues(5) absent } }
+        let i2c = {
+            let mut b = field(1, 0); // bus
+            b.extend_from_slice(&field(2, 0x20)); // addr
+            b.extend_from_slice(&ld(3, &[0x00])); // write
+            b.extend_from_slice(&field(4, 2)); // read_len
+            b
+        };
+        let req = {
+            let mut b = field(1, 5);
+            b.extend_from_slice(&ld(2, &i2c)); // BusRequest.op.i2c = 2
+            b
+        };
+        let msg = ld(7, &req);
+        let t = i2c_request(&decode(&msg)).unwrap();
+        assert_eq!(
+            (t.correlation_id, t.addr, t.read_len, t.continues),
+            (5, 0x20, 2, false)
+        );
+        assert_eq!(t.write, vec![0x00]);
+
+        // An SPI bus request (op.spi = 3, no i2c sub-field) is not an I2C one.
+        let spi = {
+            let mut b = ld(3, &[0x01]); // SpiTransfer.tx
+            b.extend_from_slice(&field(4, 0)); // rx_len
+            b
+        };
+        let spi_req = {
+            let mut b = field(1, 7);
+            b.extend_from_slice(&ld(3, &spi)); // BusRequest.op.spi = 3
+            b
+        };
+        assert!(i2c_request(&decode(&ld(7, &spi_req))).is_none());
+    }
+
+    #[test]
+    fn bus_reply_i2c_shape() {
+        let m = decode(&bus_reply_i2c(5, &[0xff, 0xff]));
+        let b = decode(m.get(&8).unwrap().as_bytes());
+        assert_eq!(b.get(&1).unwrap().as_varint(), 5); // correlation_id
+        assert_eq!(b.get(&2).unwrap().as_varint(), 1); // ack
+        assert_eq!(b.get(&3).unwrap().as_bytes(), &[0xff, 0xff]); // data
+        assert_eq!(b.get(&4).unwrap().as_varint(), 1); // op = BUS_OP_I2C
+
+        // A write/probe (empty data) omits the data field.
+        let m = decode(&bus_reply_i2c(1, &[]));
+        let b = decode(m.get(&8).unwrap().as_bytes());
+        assert!(b.get(&3).is_none());
     }
 
     #[test]
