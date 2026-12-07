@@ -20,7 +20,7 @@
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -39,6 +39,16 @@ use super::Shared;
 /// see. 2 ms is well under human tap speed yet comfortably above esp-emu's
 /// edge-delivery granularity.
 const MIN_EDGE_GAP_NS: u64 = 2_000_000;
+
+/// The GPIO expander this session emulates on the I²C bus: its address and bus
+/// pins (for the claim), plus the shared "pressed bits" word the UI sets and the
+/// read loop reflects on input-port reads. Bit `port*8 + bit` = 1 while held.
+pub(super) struct ExpanderCfg {
+    pub(super) address: u8,
+    pub(super) scl: u32,
+    pub(super) sda: u32,
+    pub(super) pressed: Arc<AtomicU16>,
+}
 
 pub(super) struct ClockState {
     /// Emulated time (ns) of the last frame that carried one.
@@ -69,6 +79,10 @@ pub(super) struct Inner {
     /// the session claims the display's chip-select and reconstructs its
     /// framebuffer from the firmware's SPI writes.
     pub(super) niceview: Option<Niceview>,
+    /// The GPIO expander this session emulates, if the board has one. When set,
+    /// the session claims its I²C address and answers its register reads from the
+    /// injected `pressed` state.
+    pub(super) expander: Option<ExpanderCfg>,
 }
 
 impl Inner {
@@ -128,6 +142,23 @@ impl Inner {
         }
         log::debug!("drive gpio {gpio} (level={}) @stamp={stamp}", level as u8);
     }
+
+    /// Set or clear an expander switch's pressed bit (`port*8 + bit`). A pressed
+    /// bit pulls its input pin low; the read loop reflects it on the next
+    /// input-port read (the firmware polls, so no edge stamping is needed).
+    fn set_expander_bit(&self, port: u8, bit: u8, pressed: bool) {
+        let Some(exp) = &self.expander else {
+            log::warn!("ignoring expander press: board has no expander");
+            return;
+        };
+        let mask = 1u16 << (port * 8 + bit);
+        if pressed {
+            exp.pressed.fetch_or(mask, Ordering::AcqRel);
+        } else {
+            exp.pressed.fetch_and(!mask, Ordering::AcqRel);
+        }
+        log::debug!("expander P{port}_{bit} pressed={pressed}");
+    }
 }
 
 /// A running emulator + cosim session. Dropping it tears everything down.
@@ -146,6 +177,12 @@ impl EmuSession {
         let switches: Vec<Switch> = config.board.switches.clone();
         let gpios = config.board.gpios();
         let niceview = config.board.niceview.clone();
+        let expander = config.board.expander.as_ref().map(|e| ExpanderCfg {
+            address: e.address,
+            scl: e.scl,
+            sda: e.sda,
+            pressed: Arc::new(AtomicU16::new(0)),
+        });
         let label = config.label.clone();
 
         // A free port if the caller did not pin one.
@@ -183,6 +220,7 @@ impl EmuSession {
             log: Default::default(),
             screen: None,
             screen_seq: 0,
+            expander_addressed: false,
         }));
 
         let inner = Arc::new(Inner {
@@ -198,6 +236,7 @@ impl EmuSession {
             grant_ms: config.grant_ms,
             label: label.clone(),
             niceview,
+            expander,
         });
 
         let mut threads = Vec::new();
@@ -261,6 +300,17 @@ impl EmuSession {
     /// Release a switch: drive its pad high.
     pub fn release(&self, gpio: u32) {
         self.inner.drive(gpio, true);
+    }
+
+    /// Press an expander-backed switch at `port`/`bit`: set its pressed bit so
+    /// the next input-port read sees the pin low.
+    pub fn press_expander(&self, port: u8, bit: u8) {
+        self.inner.set_expander_bit(port, bit, true);
+    }
+
+    /// Release an expander-backed switch at `port`/`bit`.
+    pub fn release_expander(&self, port: u8, bit: u8) {
+        self.inner.set_expander_bit(port, bit, false);
     }
 
     /// Kill esp-emu, signal every thread to stop, and join them.

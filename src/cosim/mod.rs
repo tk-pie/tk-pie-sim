@@ -44,4 +44,7 @@ pub struct Shared {
     /// Bumped whenever `screen` is replaced, so the UI can tell a new frame has
     /// arrived without comparing framebuffers.
     pub screen_seq: u64,
+    /// Set true the first time the firmware addresses the GPIO expander over
+    /// I²C, so tests can tell "firmware doesn't use it yet" from "no event".
+    pub expander_addressed: bool,
 }

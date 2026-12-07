@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::console::set_error;
 use super::niceview_decode::FrameAccumulator;
+use super::pca9555::Pca9555;
 use super::session::Inner;
 use super::{wire, Shared};
 
@@ -51,6 +52,15 @@ pub(super) fn run_cosim(inner: Arc<Inner>, shared: Arc<Mutex<Shared>>, port: u16
             nv.mosi
         );
     }
+    if let Some(exp) = &inner.expander {
+        claims.push(wire::i2c_claim(exp.address, exp.scl, exp.sda));
+        log::info!(
+            "claiming GPIO expander I2C (addr=0x{:02x}, scl={}, sda={})",
+            exp.address,
+            exp.scl,
+            exp.sda
+        );
+    }
     let register_name = format!("tk-pie-sim keys {}", inner.label);
     if let Err(e) = inner.send(&wire::register(&register_name, &claims)) {
         set_error(&shared, &format!("register send failed: {e}"));
@@ -88,6 +98,7 @@ pub(super) fn run_cosim(inner: Arc<Inner>, shared: Arc<Mutex<Shared>>, port: u16
     // Read loop: decode frames, track emulated time for `now_estimate`, and
     // reconstruct the niceview framebuffer from the firmware's SPI writes.
     let mut screen = FrameAccumulator::new();
+    let mut expander = Pca9555::new();
     let mut logged_first_xfer = false;
     let mut logged_first_frame = false;
     loop {
@@ -130,6 +141,33 @@ pub(super) fn run_cosim(inner: Arc<Inner>, shared: Arc<Mutex<Shared>>, port: u16
                         let mut s = shared.lock().unwrap();
                         s.screen = Some(frame);
                         s.screen_seq = s.screen_seq.wrapping_add(1);
+                    }
+                } else if let Some(txn) = wire::i2c_request(&msg) {
+                    // Answer the emulated GPIO expander. esp-emu stops the chip
+                    // until we reply, and every I2C transaction to a claimed
+                    // address must be answered (read, write, or probe).
+                    if let Some(exp) = &inner.expander {
+                        if txn.addr == exp.address {
+                            {
+                                let mut s = shared.lock().unwrap();
+                                if !s.expander_addressed {
+                                    s.expander_addressed = true;
+                                    log::info!(
+                                        "GPIO expander 0x{:02x}: first I2C transaction",
+                                        exp.address
+                                    );
+                                }
+                            }
+                            // pins: 1 = released (high), 0 = pressed (low).
+                            let pins = !exp.pressed.load(Ordering::Acquire);
+                            let data = expander.transaction(
+                                &txn.write,
+                                txn.read_len as usize,
+                                txn.continues,
+                                pins,
+                            );
+                            let _ = inner.send(&wire::bus_reply_i2c(txn.correlation_id, &data));
+                        }
                     }
                 }
             }
