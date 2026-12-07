@@ -20,6 +20,7 @@ mod console;
 pub mod esp_emu;
 mod link;
 pub mod niceview_decode;
+pub mod pca9555;
 pub mod session;
 pub mod wire;
 
