@@ -23,9 +23,9 @@
     { "switch_index": 16, "label": "S15", "port": 0, "bit": 7, "pos": [55, 71] },
     { "switch_index": 17, "label": "S16", "port": 1, "bit": 2, "pos": [74, 68] },
     { "switch_index": 18, "label": "S19", "port": 0, "bit": 0, "pos": [55, 90] },
-    { "switch_index": 19, "label": "S20", "port": 1, "bit": 7, "pos": [78.25, 89.0], "rot": 18 },
-    { "switch_index": 20, "label": "S21", "port": 1, "bit": 6, "pos": [79.0, 86.75], "rot": 18 },
-    { "switch_index": 21, "label": "S22", "port": 1, "bit": 5, "pos": [79.75, 84.5], "rot": 18 }
+    { "switch_index": 19, "label": "S20", "port": 1, "bit": 7, "pos": [104, 118], "rot": 18 },
+    { "switch_index": 20, "label": "S21", "port": 1, "bit": 6, "pos": [87, 111], "rot": 18 },
+    { "switch_index": 21, "label": "S22", "port": 1, "bit": 5, "pos": [70, 104], "rot": 18 }
   ],
   "niceview": {
     "sck": 22, "mosi": 21, "cs": 23, "bit_order": "lsb_first"
