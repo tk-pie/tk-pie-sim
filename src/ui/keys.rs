@@ -58,10 +58,15 @@ pub fn show(ui: &mut Ui, session: Option<&EmuSession>, held: &mut Vec<bool>, lab
                     ui.end_row();
                     current_row = row;
                 }
+                // Expander-backed keys are wired in Task 5; skip them here so the
+                // 6 direct keys keep working meanwhile.
+                let Some(gpio) = sw.gpio else {
+                    continue;
+                };
                 let label = if sw.label.is_empty() {
                     format!("#{}", sw.switch_index)
                 } else {
-                    format!("{}\nGPIO{}", sw.label, sw.gpio)
+                    format!("{}\nGPIO{}", sw.label, gpio)
                 };
                 let btn = egui::Button::new(label)
                     .min_size(egui::vec2(KEY_SIZE, KEY_SIZE))
@@ -75,10 +80,10 @@ pub fn show(ui: &mut Ui, session: Option<&EmuSession>, held: &mut Vec<bool>, lab
                 // Edge-detect hold state -> press / release on the real pin.
                 let down = resp.is_pointer_button_down_on();
                 if down && !held[i] {
-                    session.press(sw.gpio);
+                    session.press(gpio);
                     held[i] = true;
                 } else if !down && held[i] {
-                    session.release(sw.gpio);
+                    session.release(gpio);
                     held[i] = false;
                 } else if resp.clicked() && !held[i] {
                     // A tap too quick to be sampled as held on any frame (press
@@ -86,8 +91,8 @@ pub fn show(ui: &mut Ui, session: Option<&EmuSession>, held: &mut Vec<bool>, lab
                     // clicked(); synthesize a full press+release so it reaches
                     // the firmware. The session spaces the two edges in emulated
                     // time, so this registers as a real keypress.
-                    session.press(sw.gpio);
-                    session.release(sw.gpio);
+                    session.press(gpio);
+                    session.release(gpio);
                 }
             }
             ui.end_row();
