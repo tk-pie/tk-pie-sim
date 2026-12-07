@@ -87,6 +87,22 @@ impl Harness {
         self.session.release(gpio);
     }
 
+    /// Press an expander-backed switch at `port`/`bit`.
+    pub fn press_expander(&self, port: u8, bit: u8) {
+        self.session.press_expander(port, bit);
+    }
+
+    /// Release an expander-backed switch at `port`/`bit`.
+    pub fn release_expander(&self, port: u8, bit: u8) {
+        self.session.release_expander(port, bit);
+    }
+
+    /// Whether the firmware has addressed the GPIO expander over I²C at least
+    /// once (so a test can tell "firmware doesn't use it yet" from "no event").
+    pub fn expander_addressed(&self) -> bool {
+        self.session.shared.lock().unwrap().expander_addressed
+    }
+
     /// Discard the serial backlog so stale lines don't satisfy a later wait.
     pub fn discard(&self) {
         self.session.shared.lock().unwrap().log.clear();
