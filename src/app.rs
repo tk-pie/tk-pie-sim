@@ -160,9 +160,24 @@ impl eframe::App for BenchApp {
                     let session = half.session.as_ref();
                     ui::screen::show(col, &half.display, half.screen_live);
                     col.separator();
-                    ui::keys::show(col, session, &mut half.held, &half.label);
-                    col.separator();
-                    ui::log::show(col, session, &half.label);
+
+                    // Resizable log at the bottom; the keys fill the rest and
+                    // scroll when the log is dragged large, so they never overflow
+                    // into the log area.
+                    egui::TopBottomPanel::bottom(egui::Id::new(("log_panel", half.label.as_str())))
+                        .resizable(true)
+                        .default_height(180.0)
+                        .min_height(80.0)
+                        .show_inside(col, |ui| {
+                            ui::log::show(ui, session, &half.label);
+                        });
+                    egui::CentralPanel::default().show_inside(col, |ui| {
+                        egui::ScrollArea::both()
+                            .id_salt(("keys_scroll", half.label.as_str()))
+                            .show(ui, |ui| {
+                                ui::keys::show(ui, session, &mut half.held, &half.label);
+                            });
+                    });
                 }
             });
         });
