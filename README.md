@@ -85,6 +85,8 @@ are automatic (each emulator takes a free one). All other settings have defaults
 | `--chip` | `TK_PIE_CHIP` | board map's `chip` |
 | `--grant-ms` | `TK_PIE_GRANT_MS` | `10` |
 | `--esp-emu` | `ESP_EMU` | PATH / `~/.local/bin` |
+| `--elf-left` / `--elf-right` | — | — *(firmware ELF, required with `--ble-*`; see [BLE](#ble-interactive-real-host))* |
+| `--ble-left` / `--ble-right` | — | off *(HCI backend, e.g. `hci0`)* |
 
 The bench validates its dependencies up front: no firmware flag, a missing
 esp-emu, or a missing/ELF firmware or unreadable board map exits non-zero with a
@@ -101,6 +103,61 @@ UART0):
 ```sh
 esp-emu --chip esp32c6 --console usb-jtag --firmware firmware/firmware-left.bin
 ```
+
+## BLE (interactive, real host)
+
+The bench can expose the emulated keyboard as a **real BLE device** you pair with
+from a **separate device** (a phone or a second laptop) and type into real apps.
+This reuses the whole keypress path: you click a virtual key here, cosim drives
+the GPIO, the real firmware emits an HID report, and esp-emu bridges its BLE over
+a real Bluetooth adapter to whatever you paired.
+
+BLE in esp-emu is **out-of-band from cosim**: esp-emu intercepts the firmware's
+BLE-controller HCI (using symbols from the firmware **ELF**) and bridges it to a
+`--ble-hci` backend. The bench just passes those through; keys, clock, and the
+niceview screen keep working over cosim as before. BLE is **off unless you ask
+for it**, so nothing above changes.
+
+**You need, per half you BLE-enable:**
+
+1. **The firmware ELF** — the release cargo binary **before** the merge step (so
+   its symbols are intact). It is the input to the `espflash save-image --merge`
+   command above, e.g. `target/riscv32imac-unknown-none-elf/release/left`. Pass
+   it with `--elf-left` / `--elf-right`. On a good launch esp-emu logs
+   `BLE: N functions intercepted` into the log panel.
+2. **A Bluetooth adapter esp-emu can drive raw.** esp-emu takes the adapter away
+   from BlueZ and drives it as the keyboard's radio, so the machine running the
+   bench **can't also be the one you pair to** — pair from another device. One
+   adapter is one keyboard: to BLE-enable both halves at once you need **two
+   adapters** (`--ble-left hci0 --ble-right hci1`); the bench refuses two halves
+   on the same backend.
+
+   One-time prep (needs sudo; the bench can't do it for you):
+
+   ```sh
+   # free the adapter from BlueZ
+   sudo hciconfig hci0 down        # or: sudo rfkill block … / bluetoothctl power off
+   # let esp-emu open the raw HCI socket without running as root
+   sudo setcap 'cap_net_admin+eip' "$(command -v esp-emu)"
+   ```
+
+**Run it** (left half, one adapter):
+
+```sh
+cargo run -- \
+    --firmware-left /path/to/firmware-left.bin \
+    --elf-left /path/to/target/riscv32imac-unknown-none-elf/release/left \
+    --ble-left hci0
+```
+
+Then scan from your phone/second laptop, pair with the keyboard, and type: each
+virtual key you press (and hold, for auto-repeat) lands as real keystrokes on the
+paired device.
+
+> **Timing note.** The bench paces the *emulated* clock in wall-slices
+> (`--grant-ms`, default 10 ms) while the adapter runs the link in true
+> wall-time. If the link is flaky or drops, try a smaller `--grant-ms` so the
+> emulated clock tracks wall-clock more tightly.
 
 ## How it works
 

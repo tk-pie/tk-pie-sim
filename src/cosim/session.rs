@@ -158,7 +158,7 @@ impl EmuSession {
         let esp_emu = config.esp_emu_path.clone().unwrap_or_else(find_esp_emu);
 
         let firmware = config.firmware.clone();
-        let emu_cmd = vec![
+        let mut emu_cmd = vec![
             "--chip".to_string(),
             config.chip.clone(),
             "--console".to_string(),
@@ -168,6 +168,19 @@ impl EmuSession {
             "--firmware".to_string(),
             firmware.to_string_lossy().into_owned(),
         ];
+        // BLE (optional, out-of-band from cosim): esp-emu intercepts the
+        // firmware's BLE controller HCI — using symbols from `--elf` — and
+        // bridges it to `--ble-hci` (e.g. a real `hci0` adapter). The cosim
+        // link above is unaffected; keypresses still flow through it and surface
+        // as BLE HID reports on the bridged radio.
+        if let Some(backend) = &config.ble_hci {
+            if let Some(elf) = &config.elf {
+                emu_cmd.push("--elf".to_string());
+                emu_cmd.push(elf.to_string_lossy().into_owned());
+            }
+            emu_cmd.push("--ble-hci".to_string());
+            emu_cmd.push(backend.clone());
+        }
         log::info!("launching: {} {}", esp_emu.display(), emu_cmd.join(" "));
 
         let mut child = Command::new(&esp_emu)
