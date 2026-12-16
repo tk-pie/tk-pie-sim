@@ -32,15 +32,30 @@ flowchart LR
 The firmware never knows it is emulated; the egui app never links the firmware.
 One cosim socket bridges them, inside the bench.
 
-## Run
+## Required software
 
-**Prerequisites:** a **tk-pie checkout** (to build the firmware image),
-`esp-emu`, `espflash`, the `riscv32imac-unknown-none-elf` Rust target, and the
-eframe GUI libs.
+To build and run the bench you need:
+
+- **Rust** with the `riscv32imac-unknown-none-elf` target (`rustup target add
+  riscv32imac-unknown-none-elf`), plus a checkout of the firmware source — the
+  bench runs the real firmware image, which you build yourself.
+- **`esp-emu`** — the emulator the bench spawns. It is discovered on `PATH` or in
+  `~/.local/bin`, or pointed at with `--esp-emu` / `ESP_EMU`.
+- **`espflash`** — to merge the firmware into a flash image.
+- **eframe/egui GUI libraries** — the system libs eframe needs to open a window.
+
+For **BLE** (see [below](#ble-interactive-real-host)) you additionally need:
+
+- A **Linux** host with a **Bluetooth adapter** and **BlueZ** (its `hciconfig`
+  takes the adapter down so esp-emu can drive it raw).
+- **`setcap`** (from `libcap`) to grant esp-emu `CAP_NET_ADMIN`.
+- A **separate device** (phone or second laptop) to pair with.
+
+## Run
 
 The bench boots a **merged flash image**, not a raw cargo ELF (esp-emu accepts
 raw-binary or Intel HEX and rejects an ELF). Build it yourself with two
-commands, in your tk-pie checkout:
+commands, in your firmware checkout:
 
 ```sh
 # 1. build the real `left` keyboard binary for the chip's target
@@ -104,10 +119,10 @@ UART0):
 esp-emu --chip esp32c6 --console usb-jtag --firmware firmware/firmware-left.bin
 ```
 
-## BLE (interactive, real host)
+## BLE
 
 The bench can expose the emulated keyboard as a **real BLE device** you pair with
-from a **separate device** (a phone or a second laptop) and type into real apps.
+from a **separate device** (a phone, laptop or other bluetooth enabled device).
 This reuses the whole keypress path: you click a virtual key here, cosim drives
 the GPIO, the real firmware emits an HID report, and esp-emu bridges its BLE over
 a real Bluetooth adapter to whatever you paired.
@@ -120,11 +135,28 @@ for it**, so nothing above changes.
 
 **You need, per half you BLE-enable:**
 
-1. **The firmware ELF** — the release cargo binary **before** the merge step (so
-   its symbols are intact). It is the input to the `espflash save-image --merge`
-   command above, e.g. `target/riscv32imac-unknown-none-elf/release/left`. Pass
-   it with `--elf-left` / `--elf-right`. On a good launch esp-emu logs
-   `BLE: N functions intercepted` into the log panel.
+1. **A matched ELF + image, both from one unstripped build.** esp-emu finds the
+   BLE HCI entry point by symbol, so the ELF **must not be stripped**; it also
+   matches the ELF to the running image by the image's app-descriptor SHA, so the
+   ELF and the `--firmware-*` image **must come from the same build**. Don't mix a
+   separately-built image with a fresh ELF — esp-emu rejects the mismatch and
+   silently skips BLE. Build the ELF unstripped (override `strip = true` for this
+   build) **and** generate the image from that same build:
+
+   ```sh
+   cargo build --release -p tk-pie-esp32 --bin left \
+       --target riscv32imac-unknown-none-elf --config 'profile.release.strip=false'
+   espflash save-image --chip esp32c6 --merge --flash-size 4mb \
+       target/riscv32imac-unknown-none-elf/release/left firmware-left.bin
+   ```
+
+   Pass that ELF with `--elf-left` / `--elf-right` and that image with
+   `--firmware-left` / `--firmware-right`. On a good launch esp-emu logs
+   `BLE: N functions intercepted` (**N > 0**) in the log panel; a **stripped ELF
+   is rejected up front** by the bench, and an **ELF/image mismatch** shows as an
+   esp-emu warning (rebuild both together). Production hardware is unaffected —
+   keep shipping your normal stripped release; this matched pair is just for the
+   sim.
 2. **A Bluetooth adapter esp-emu can drive raw.** esp-emu takes the adapter away
    from BlueZ and drives it as the keyboard's radio, so the machine running the
    bench **can't also be the one you pair to** — pair from another device. One

@@ -89,6 +89,46 @@ fn is_elf(path: &Path) -> bool {
     f.read_exact(&mut magic).is_ok() && magic == *b"\x7fELF"
 }
 
+/// Whether a 32-bit little-endian ELF (our riscv32 firmware) carries a symbol
+/// table, by scanning its section headers for an `SHT_SYMTAB` (type 2) section.
+/// esp-emu's BLE interception needs these symbols; a fully stripped ELF
+/// (`strip = true`) has none and cannot be intercepted.
+///
+/// `Some(true)` = a symbol table is present, `Some(false)` = none found (the ELF
+/// is stripped), `None` = can't tell (short read, or not the ELF32-LE shape we
+/// parse). Callers reject only on a *confirmed* `Some(false)`, so a valid ELF is
+/// never falsely blocked.
+fn elf_has_symtab(path: &Path) -> Option<bool> {
+    let data = std::fs::read(path).ok()?;
+    // ELF32 little-endian header we care about: magic (4) + class(=1, 32-bit) +
+    // data(=1, LE). Section-header table: e_shoff(u32)@0x20, e_shentsize(u16)
+    // @0x2E, e_shnum(u16)@0x30.
+    if data.len() < 0x34 || &data[0..4] != b"\x7fELF" || data[4] != 1 || data[5] != 1 {
+        return None;
+    }
+    let u16_le = |off: usize| u16::from_le_bytes([data[off], data[off + 1]]);
+    let u32_le = |off: usize| {
+        u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]])
+    };
+    let shoff = u32_le(0x20) as usize;
+    let shentsize = u16_le(0x2E) as usize;
+    let shnum = u16_le(0x30) as usize;
+    if shoff == 0 || shentsize < 8 || shnum == 0 {
+        return None; // no section headers to read (e.g. a stripped-to-segments image)
+    }
+    // Each section header's sh_type is a u32 at offset 4 within the entry.
+    for i in 0..shnum {
+        let entry = shoff + i * shentsize;
+        if entry + 8 > data.len() {
+            return None; // truncated table: don't claim stripped
+        }
+        if u32_le(entry + 4) == 2 {
+            return Some(true); // SHT_SYMTAB
+        }
+    }
+    Some(false)
+}
+
 /// Validate every dependency up front and build a [`Config`] for the requested
 /// halves (one or both), or return a human-readable reason to exit on. Run in
 /// `main` before the window opens, so a missing tool fails fast instead of
@@ -210,6 +250,19 @@ fn build_config(
                     elf.display()
                 ));
             }
+            // A stripped ELF has no symbols for esp-emu to hook, so BLE silently
+            // never reaches the radio (0 functions intercepted). Reject only when
+            // we can *confirm* the symbol table is gone.
+            if elf_has_symtab(elf) == Some(false) {
+                return Err(format!(
+                    "{} is stripped (no symbol table); esp-emu's BLE interception needs \
+                     symbols, so --ble-{label} would silently do nothing. Build the ELF with \
+                     symbols kept — e.g. `--config 'profile.release.strip=false'` — and \
+                     regenerate the --firmware-{label} image from that SAME build, so the two \
+                     match (esp-emu rejects an ELF/image mismatch; see README).",
+                    elf.display()
+                ));
+            }
             // The bench can't do sudo: remind the user of the one-time adapter
             // prep so a BLE launch that silently fails to bind the radio is less
             // of a mystery.
@@ -241,4 +294,67 @@ fn build_config(
         cosim_port: 0,
         grant_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Build a minimal ELF32-LE blob with one section header per entry in
+    /// `sh_types` (each carrying that `sh_type`), write it to a temp file, and
+    /// return the path.
+    fn write_elf(sh_types: &[u32]) -> PathBuf {
+        const SHENTSIZE: usize = 40;
+        const SHOFF: usize = 0x34; // section headers right after the ELF32 header
+        let mut buf = vec![0u8; SHOFF + sh_types.len() * SHENTSIZE];
+        buf[0..4].copy_from_slice(b"\x7fELF");
+        buf[4] = 1; // ELFCLASS32
+        buf[5] = 1; // ELFDATA2LSB
+        buf[0x20..0x24].copy_from_slice(&(SHOFF as u32).to_le_bytes()); // e_shoff
+        buf[0x2E..0x30].copy_from_slice(&(SHENTSIZE as u16).to_le_bytes()); // e_shentsize
+        buf[0x30..0x32].copy_from_slice(&(sh_types.len() as u16).to_le_bytes()); // e_shnum
+        for (i, &t) in sh_types.iter().enumerate() {
+            let entry = SHOFF + i * SHENTSIZE;
+            buf[entry + 4..entry + 8].copy_from_slice(&t.to_le_bytes()); // sh_type
+        }
+        let path = temp_path("elf");
+        std::fs::write(&path, &buf).unwrap();
+        path
+    }
+
+    fn temp_path(tag: &str) -> PathBuf {
+        static N: AtomicU32 = AtomicU32::new(0);
+        std::env::temp_dir().join(format!(
+            "tk-pie-sim-{tag}test-{}-{}.bin",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn symtab_present_is_detected() {
+        // SHT_NULL(0), SHT_PROGBITS(1), SHT_SYMTAB(2)
+        let p = write_elf(&[0, 1, 2]);
+        assert_eq!(elf_has_symtab(&p), Some(true));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn stripped_elf_has_no_symtab() {
+        // sections present, but none is SHT_SYMTAB → confirmed stripped
+        let p = write_elf(&[0, 1, 1]);
+        assert_eq!(elf_has_symtab(&p), Some(false));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn non_elf_and_missing_are_uncertain() {
+        let p = temp_path("nonelf");
+        std::fs::write(&p, b"not an ELF, just some bytes here padding padding").unwrap();
+        assert_eq!(elf_has_symtab(&p), None);
+        let _ = std::fs::remove_file(&p);
+        // A missing file is also "can't tell", never a false "stripped".
+        assert_eq!(elf_has_symtab(Path::new("/no/such/elf/file")), None);
+    }
 }
