@@ -183,11 +183,20 @@ impl EmuSession {
         }
         log::info!("launching: {} {}", esp_emu.display(), emu_cmd.join(" "));
 
-        let mut child = Command::new(&esp_emu)
+        let mut command = Command::new(&esp_emu);
+        command
             .args(&emu_cmd)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        // When bridging BLE, raise esp-emu's own log level so the HCI/ACL bridge
+        // diagnostics are visible (e.g. the "no connection" warning esp-emu emits
+        // when an outbound ACL packet can't be matched to a live connection).
+        // esp-emu honours RUST_LOG; set a default only, leaving an explicit
+        // RUST_LOG from the environment untouched so it can be overridden.
+        if config.ble_hci.is_some() && std::env::var_os("RUST_LOG").is_none() {
+            command.env("RUST_LOG", "debug");
+        }
+        let mut child = command.spawn()?;
 
         let shared = Arc::new(Mutex::new(Shared {
             connected: true, // emulator process is up
